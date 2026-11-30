@@ -10,7 +10,7 @@
    夜间录音页（含床头模式的准备、结束页）固定用 --n-*（不随主题）：--n-bg --n-ink --n-muted --n-rose --n-faint --n-panel --n-line
    外壳给的钩子：body[data-layout=phone|side|two]、body[data-route=<页面名>]、body[data-tabs=1|0]；
    页面容器 section.pane.view.view-<名字>（双栏时 .pane-list / .pane-detail，单栏 .pane-main）。
-   通用组件：.navbar .back .nb-title .nb-actions | .page-head .toolbar .tb-btn .lt .lt-sub | .page .stack .row
+   通用组件：.navbar .back .nb-title .nb-actions（推入的页面）| .top-bar .toolbar .tb-btn（顶层页面吸顶的第一行）.page-head .lt .lt-sub | .page .stack .row
              .btn(.primary .soft .ghost .danger .danger-fill .small .big .block) .icon-btn .link-btn .bottom-bar
              .card .group .group-row .group-h .group-foot | .f-label .f-help .search .toggle | .chip(.on) .pill(.rose .amber) .tag(.amber .neutral)
              .seg | .empty .detail-empty | .sync-badge(.ok .wait .warn .err .off) | dialog.sheet | #toast | .ic（图标，见 ui/dom.js 的 icon()） */
@@ -105,7 +105,9 @@ body[data-layout="phone"][data-tabs="1"]::after {   /* 底栏后面渐隐，列�
 /* ---------- 宽屏（≥720）：侧栏 + 内容栏，各栏自己滚动；≥1000 时列表和详情并排 ---------- */
 @media (min-width: 720px) {
   .app { display: grid; grid-template-columns: 228px minmax(0, 1fr); height: 100vh; height: 100dvh; }
-  #side { display: flex; flex-direction: column; gap: 6px; padding: calc(18px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  /* 侧栏整个吸在顶上（整页本来就不滚，位置不变）：最上面这一截也是吸顶、底色不透明的，
+     iOS 26 主屏幕上的 App 才不在侧栏上面画状态栏下面那条模糊（见「顶栏」的 .top-bar；和 PickNest 一样） */
+  #side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; padding: calc(18px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: var(--side-bg); border-right: 1px solid var(--line); min-height: 0; overflow-y: auto; }
   #side > * { flex-shrink: 0; }
   #main { display: flex; min-width: 0; min-height: 0; height: 100%; }
@@ -131,7 +133,8 @@ body[data-layout="phone"][data-tabs="1"]::after {   /* 底栏后面渐隐，列�
 .nav-item.on .ic { color: var(--accent-text); }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .side-foot > .sync-badge { align-self: flex-start; margin: 0 10px; }
-.detail-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 40px 24px; color: var(--muted); text-align: center; }
+/* 双栏右边还没选的时候：上面一行空的吸顶栏（app.js），图标和那句话在下面剩的地方居中，不多出一截能滚 */
+.detail-empty { min-height: calc(100% - 44px - env(safe-area-inset-top)); display: grid; place-content: center; justify-items: center; gap: 14px; padding: 40px 24px; color: var(--muted); text-align: center; }
 .detail-empty img { width: 96px; height: 96px; border-radius: 22.37%; box-shadow: var(--shadow-card); }
 
 /* 夜间录音页：永远近黑，不随主题；全屏，不显示底栏和侧栏 */
@@ -140,7 +143,7 @@ body[data-route="record"] { background: var(--n-bg); color: var(--n-ink); }
 body[data-route="record"]::after { display: none; }
 .pane.view-record { background: var(--n-bg); color: var(--n-ink); }
 
-/* ---------- 顶栏：推入的页面（返回 · 标题 · 操作）；顶层页面（大标题） ---------- */
+/* ---------- 顶栏：推入的页面（返回 · 标题 · 操作）；顶层页面（吸顶的一行按钮，下面是大标题） ---------- */
 .navbar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
   min-height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left));
   background: linear-gradient(var(--bg) 78%, transparent); }
@@ -150,13 +153,25 @@ body[data-route="record"]::after { display: none; }
 .back .ic { width: 24px; height: 24px; stroke-width: 2.2; }
 .nb-title { font-size: 17px; font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
 .nb-actions { display: flex; align-items: center; }
-.page-head { max-width: 760px; margin: 0 auto; padding: env(safe-area-inset-top) 20px 0; }
-.toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-height: 44px; margin-right: -6px; }
+/* 顶层页面（呓语的列表 / 日历、设置；还有双栏右栏空着时、安全模式、恢复数据那一屏）最上面一行是吸顶的栏（.top-bar > .toolbar，ui/dom.js 的 topBar），下面才是大标题。
+   iOS 26 装到主屏幕的 App：最上面没有贴着顶边的吸顶 / 固定的栏时，系统在状态栏下面画一条渐变的模糊，把第一行的按钮、大标题糊掉；
+   有一条从 top: 0 开始、底色不透明的就不画（照房屋账本的 .topbar，四个 App 一样；推入的页面的 .navbar 本来就是）。
+   栏是这一栏（.pane）的直接子元素、铺满它的宽，整页滚下去都吸得住（双栏时在左栏里吸），不能放进 .page-head（滚过大标题就不吸了）；
+   底色不能用渐变（按钮下半截会透出滚上去的字），录音页（近黑）里的跟着 --n-bg。不能指望安全区不是 0（主屏幕 App 的网页可能从状态栏下面才开始），
+   所以栏自己就有 44px（.toolbar）；没有按钮的设置也有这一行（空的），大标题还在原来的位置 */
+.top-bar { position: sticky; top: 0; z-index: 10; padding-top: env(safe-area-inset-top); background: var(--bg); }
+.view-record > .top-bar { background: var(--n-bg); }
+/* 按钮限宽居中、和下面的大标题对齐：.page-head 左右留 20px，按钮自己右边有 6px 的点按区，所以右边留 14px（按钮的字和大标题的右边对齐） */
+.toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-height: 44px; max-width: 760px; margin: 0 auto; padding: 0 14px 0 20px; }
+.page-head { max-width: 760px; margin: 0 auto; padding: 0 20px; }
 .tb-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--accent-text); font-size: 16px; font-weight: 500; }
 .tb-btn .ic { width: 20px; height: 20px; }
 .lt { font-size: 34px; font-weight: 700; letter-spacing: .04em; line-height: 1.2; }
 .lt-sub { margin-top: 4px; font-size: 13px; color: var(--muted); }
-.page-head:not(:has(.toolbar)) { padding-top: calc(44px + env(safe-area-inset-top)); }
+/* 滚到某一块（scrollIntoView：设置里点进来的那一节、收起的长卡片、双栏左栏正在看的那条、最近删除里的「没有条目在用的录音」）时让开吸顶的栏：
+   手机上整页滚（html），宽屏每一栏自己滚（.pane）。键盘给的焦点浏览器不看这个，见 ui/dom.js 的 revealFocused */
+html:has(#main > .pane > .top-bar), .pane:has(> .top-bar) { scroll-padding-top: calc(44px + env(safe-area-inset-top)); }
+html:has(#main > .pane > .navbar), .pane:has(> .navbar) { scroll-padding-top: calc(48px + env(safe-area-inset-top)); }
 
 /* ---------- 按钮 ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 16px; border-radius: var(--radius-btn);
@@ -186,8 +201,9 @@ body[data-route="record"]::after { display: none; }
 /* iPhone 横过来时刘海那一侧要让开：右边总要；左边只在单栏时（宽屏时侧栏已经让开了） */
 .page, .bottom-bar { padding-right: max(16px, env(safe-area-inset-right)); }
 .page-head { padding-right: max(20px, env(safe-area-inset-right)); }
+.toolbar { padding-right: max(14px, calc(env(safe-area-inset-right) - 6px)); }   /* 按钮的字和大标题一样让到刘海外面 */
 body[data-layout="phone"] :is(.page, .bottom-bar) { padding-left: max(16px, env(safe-area-inset-left)); }
-body[data-layout="phone"] .page-head { padding-left: max(20px, env(safe-area-inset-left)); }
+body[data-layout="phone"] :is(.page-head, .toolbar) { padding-left: max(20px, env(safe-area-inset-left)); }
 
 /* ---------- 卡片、分组列表 ---------- */
 .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-card); padding: 14px 16px; }
@@ -258,6 +274,7 @@ input.toggle:checked::before { transform: translateX(20px); }
 .sync-badge.warn { color: var(--amber); }   /* 令牌快到期（真出了错还是红的） */
 .sync-badge.warn .dot { background: var(--amber); }
 .safe-mode { margin-top: calc(24px + env(safe-area-inset-top)); }
+.top-bar + .page > .safe-mode { margin-top: 8px; }   /* 安全模式、恢复数据那一屏上面是一行空的吸顶栏，已经让开了状态栏 */
 .safe-mode .row { margin-top: 14px; }
 
 /* ---------- 面板（手机上从底部弹出，宽屏居中） ---------- */
@@ -434,6 +451,7 @@ mark { padding: 0 1px; border-radius: 3px; background: rgba(214, 120, 60, .22); 
 
 /* 双栏左边的列表：窄一点，字号收一点 */
 .pane-list .page-head { padding-left: 18px; padding-right: 18px; }
+.pane-list .toolbar { padding-left: 18px; padding-right: 12px; }
 .pane-list .lt { font-size: 30px; }
 
 /* ================= 详情（#/e/<id>） ================= */
@@ -912,8 +930,10 @@ textarea.ed-note { min-height: 56px; overflow-y: hidden; resize: none; }
 /* ---------- 边录边写：整页贴着看得见的区域（--vv-top / --vv-h 由页面按 visualViewport 设好，键盘弹出来也不跑掉）；
    顶上一条（计时、电平、停止），下面是写原话的地方（工具栏、楷体文本框，文本框占满剩下的高度、自己滚动） ---------- */
 .n-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+/* 底色不透明（和录音页一样近黑）：固定在最上面、底色不透明的一整块，iOS 26 主屏幕上的 App 才可能不在状态栏下面画模糊（见「顶栏」的 .top-bar）；
+   透明的话看到的是后面 .pane 的底色，系统认不出最上面有一块不透明的 */
 .night.n-write { position: fixed; z-index: 30; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100vh); min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: calc(8px + env(safe-area-inset-bottom)); background: var(--n-bg); }
 .night.n-write.n-tight { padding-bottom: 6px; }
 .n-write .n-main { flex: none; }
 .n-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 14px; text-align: center; }
@@ -1347,8 +1367,11 @@ textarea.im-paths { min-height: 92px; font: 13px/1.5 ui-monospace, SFMono-Regula
 .dev-emoji { display: inline-block; }
 
 /* 数据恢复覆盖页面，底下的编辑器仍保留，避免清理页面时删掉未保存的草稿。 */
-.recovery-screen { position: fixed; inset: 0; z-index: 200; overflow: auto; background: var(--bg); color: var(--ink); padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
-.recovery-screen .page { max-width: 720px; margin: 0 auto; }
+/* 恢复数据那一屏最上面也是一行空的吸顶栏（ui/recovery.js 的 topBar，见「顶栏」的 .top-bar），卡片和安全模式一样在它下面 8px（.safe-mode）。
+   栏要从这个滚动的容器最上面开始、铺满它的宽，所以容器自己不留上边和左右的边（吸顶的 top: 0 从容器的 padding 里面算；
+   左右留了边，栏就窄一截，滚上去的字从两边露出来）：边距、刘海、底下的横条都放在下面的 .page 上（照 PickNest） */
+.recovery-screen { position: fixed; inset: 0; z-index: 200; overflow: auto; background: var(--bg); color: var(--ink); }
+body .recovery-screen .page { max-width: 720px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }   /* 横屏时左右也避开刘海；前面加 body 才盖得过手机布局给 .page 的左边距 */
 .recovery-screen .row { flex-wrap: wrap; gap: 10px; }
 .recovery-screen h1 { font-size: 24px; }
 .boot-error { position: fixed; inset: 0; z-index: 210; display: grid; place-content: center; gap: 16px; padding: 24px; text-align: center; background: var(--bg, Canvas); color: var(--ink, CanvasText); }

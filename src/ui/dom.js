@@ -1,4 +1,4 @@
-// 界面小工具：建元素（文字一律用 textContent，不拼 HTML）、图标、提示条、面板、确认框、复制、下载、长按。
+// 界面小工具：建元素（文字一律用 textContent，不拼 HTML）、顶层页面吸顶的顶栏（键盘给的焦点被吸顶的栏挡住时滚出来）、图标、提示条、面板、确认框、复制、下载、长按。
 import { t } from '../i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -38,6 +38,63 @@ function append(el, kids) {
 }
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+// ---------- 顶层页面的顶栏 ----------
+/**
+ * 顶层页面（呓语的列表 / 日历、设置；app.js 里双栏右栏空着时、安全模式；恢复数据那一屏 ui/recovery.js）最上面那一行：topBar(按钮…) → div.top-bar > div.toolbar。
+ * 一定放在页面容器（.pane）的第一个、大标题（header.page-head）前面，不放进 .page-head：滚过大标题它就不吸了。
+ * iOS 26 装到主屏幕的 App：最上面没有一条贴着顶边、吸顶 / 固定、底色不透明的栏时，系统在状态栏下面画一层渐变模糊，
+ * 把第一行的按钮、大标题糊掉（房屋账本的 .topbar 一直吸顶，没有这个问题；四个 App 一样，styles.css 的 .top-bar）。
+ * 没有按钮的页面也要有（空的 44px），大标题还在原来的位置
+ */
+export const topBar = (...actions) => h('div.top-bar', null, h('div.toolbar', null, ...actions));
+/** 吸顶的顶栏（.top-bar / .navbar）下沿在屏幕上的位置：被它挡住的不算看得见，判断要不要滚过去从这里量（不在页面容器里的 → 0） */
+export function barBottom(el) {
+  const pane = el.closest('.pane');
+  const bar = pane && (pane.querySelector('.top-bar') || pane.querySelector('.navbar'));
+  return bar ? bar.getBoundingClientRect().bottom : 0;
+}
+/**
+ * 用键盘（Tab）把焦点给了被吸顶的栏挡住的东西：往回滚，露到栏下面再留 8px（只在 Tab 挪的焦点上调，见下面的 revealOnTab；照 PickNest）。WebKit 给焦点时只看它在不在
+ * 滚动区域里，不管上面盖着的吸顶栏，CSS 的 scroll-padding 这时也不看（只有 scrollIntoView 看），所以只能自己滚。
+ * 挡着它的是这一栏（pane）里排在它前面、position: sticky 的子元素：顶层页面的 .top-bar，推入的页面的 .navbar。
+ * 手指、鼠标点的不管（点得到就没被挡着；认不出 :focus-visible 的旧浏览器照样管）；焦点就在吸顶的栏里的不管。
+ * @param {Element} el 刚拿到焦点的 @param {Element} pane 它所在的那一栏 @param {Element} scroller 滚的那个（手机上是整页）
+ */
+export function revealFocused(el, pane, scroller) {
+  if (!el || !pane || !scroller || el === pane) return;
+  try { if (!el.matches(':focus-visible')) return; } catch (e) { /* 认不出 :focus-visible：照样管 */ }
+  let cover = 0;
+  for (const c of pane.children) {
+    const sticky = getComputedStyle(c).position === 'sticky';
+    if (c.contains(el)) { if (sticky) return; break; }
+    if (sticky) cover = Math.max(cover, c.getBoundingClientRect().bottom);
+  }
+  const over = cover - el.getBoundingClientRect().top;
+  if (over > 0) scroller.scrollTop = Math.max(0, scroller.scrollTop - over - 8);
+}
+
+/** 按了 Tab 以后多久以内拿到的焦点算 Tab 挪过去的：挪焦点是 keydown 的默认动作，同一下里就到 focusin，留一点余地 */
+const TAB_MOVE_MS = 300;
+/**
+ * 只有键盘 Tab / Shift+Tab 挪过去的焦点才 revealFocused（app.js 装一次；照 PickNest）。程序给的焦点不管：用过键盘以后，重画完放回焦点的
+ * focus({ preventScroll: true })（app.js 的 rerender、日历放回选中的那天、编辑页、左右滑关上以后）也算 :focus-visible，那时那一行可能早被用户滚出去了，
+ * 同步拉下来、撤销一重画页面就会跳回去。手指点进输入框也不算（编辑页的原话很长，点在露出来的那部分不能跳走）。
+ * keydown 用捕获，在页面自己的按键处理之前记下；focusin 在浏览器自己把焦点滚进来之前到，这里滚好了浏览器就不再滚。时间用 performance.now()（不会因为改了系统时间倒退）
+ * @param {Document} doc
+ * @param {(el: any) => Element|null} paneOf 焦点在哪一栏（面板里的、不在页面里的给 null）
+ * @param {(pane: Element) => Element|null} scrollerOf 那一栏滚的是哪个（手机上是整页）
+ * @param {() => number} [now] 测试给假的钟
+ */
+export function revealOnTab(doc, paneOf, scrollerOf, now = () => performance.now()) {
+  let tabAt = -Infinity;
+  doc.addEventListener('keydown', e => { if (e.key === 'Tab') tabAt = now(); }, true);
+  doc.addEventListener('focusin', e => {
+    if (now() - tabAt > TAB_MOVE_MS) return;
+    const pane = paneOf(e.target);
+    if (pane) revealFocused(e.target, pane, scrollerOf(pane));
+  });
+}
 
 // ---------- 图标（和设计稿同一套，24×24 线条图标；play/pause 是实心；snout 是彩色猪鼻子） ----------
 const P = d => ['path', { d }];
@@ -118,9 +175,9 @@ export function toast(msg, { ms = 4000, action = null, onAction = null } = {}) {
   return { close: () => { if (gen !== toastGen) return; clearTimeout(toastTimer); close(); } };
 }
 
-// 提示条要让开的按钮：手机底栏、底部按钮条（整理好了、确认导入）、顶栏、录音页的按钮（只记文字 / 返回、停止、✕ 取消、保存后的几个按钮）。
+// 提示条要让开的按钮：手机底栏、底部按钮条（整理好了、确认导入）、顶栏（推入的页面、顶层页面）、录音页的按钮（只记文字 / 返回、停止、✕ 取消、保存后的几个按钮）。
 // 页面里别的固定按钮可以加 data-toast-avoid
-const TOAST_AVOID = '#tabs, .bottom-bar, .navbar, .n-links, .n-acts, .n-stop, .n-discard, [data-toast-avoid]';
+const TOAST_AVOID = '#tabs, .bottom-bar, .navbar, .top-bar, .n-links, .n-acts, .n-stop, .n-discard, [data-toast-avoid]';
 let safeProbe = null;
 /** 顶部安全区（刘海 / 灵动岛）多高：env() 只能在 CSS 里用，放一个看不见的元素量一下 */
 function safeTop() {

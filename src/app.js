@@ -3,7 +3,8 @@
 //
 // ===== 页面接口 =====
 // export function render(main, params, ctx) → 清理函数 | { cleanup?(), onChange?(info) } | undefined
-//   main    空的容器（<section class="pane view view-<name>">），页面自己画顶栏和内容
+//   main    空的容器（<section class="pane view view-<name>">），页面自己画顶栏和内容。第一个子元素一定是从最上面开始的吸顶栏：
+//           顶层页面（列表、日历、设置）是 ui/dom.js 的 topBar（没有按钮也要有），推入的页面是 header.navbar（iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar；录音页是全屏近黑的，没有：「边录边写」那一屏自己固定在最上面、底色不透明，别的几种样子还没定，见 README）
 //   params  { name, path, id, sub, query, pane, selected, hash }
 //           name: 'list' | 'calendar' | 'entry' | 'editor' | 'deleted' | 'record' | 'night' | 'import' | 'settings' | 'diag'
 //           #/ → list；#/cal、#/cal/YYYY-MM、#/cal/YYYY-MM-DD → calendar（sub 是后面那段或 null）
@@ -127,7 +128,7 @@ import { recoverPending } from './core/recorder.js';
 import * as nightStore from './core/nightStore.js';
 import { recoverNights, purgeNights } from './core/bedside.js';
 import { t, setLang, getLang, guessLang, LANGS } from './i18n.js';
-import { h, $, icon, toast, sheet, confirmDialog, download } from './ui/dom.js';
+import { h, $, icon, toast, sheet, confirmDialog, download, topBar, revealOnTab } from './ui/dom.js';
 import * as list from './views/list.js';
 import * as calendar from './views/calendar.js';
 import * as entry from './views/entry.js';
@@ -707,8 +708,9 @@ function viewCtx(m) {
 }
 function runView(m) {
   m.offs = []; m.guard = m.guardMsg = null; m.handle = null;
+  // 双栏右边还没选的时候：上面也是一行空的吸顶栏（ui/dom.js 的 topBar）：每个画面最上面都要有，iOS 26 主屏幕上的 App 才不在状态栏下面画模糊
   if (m.name === 'empty') {
-    m.el.append(h('div.detail-empty', null, h('img', { src: 'icons/icon.svg', alt: '', width: 96, height: 96, onerror: e => e.target.remove() }), h('p', null, t('common.pickEntry'))));
+    m.el.append(topBar(), h('div.detail-empty', null, h('img', { src: 'icons/icon.svg', alt: '', width: 96, height: 96, onerror: e => e.target.remove() }), h('p', null, t('common.pickEntry'))));
     return;
   }
   try {
@@ -867,10 +869,10 @@ state.subscribe((st, info) => {
   });
 });
 
-// ---------- 出错时的安全模式：数据有问题也能导出、停止同步 ----------
+// ---------- 出错时的安全模式：数据有问题也能导出、停止同步（上面照样一行空的吸顶栏） ----------
 function safeMode(el, e) {
   console.error(e);
-  el.replaceChildren(h('div.page', null, h('section.card.safe-mode', null,
+  el.replaceChildren(topBar(), h('div.page', null, h('section.card.safe-mode', null,
     h('p.err', null, t('common.renderError'), ' ', String((e && e.message) || e)),
     h('p.muted', null, t('common.safeMode')),
     h('div.row', null,
@@ -952,6 +954,9 @@ window.addEventListener('drop', e => {
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n' && !document.querySelector('dialog[open]')) { e.preventDefault(); navigate('/new'); }
 });
+// 键盘（iPad、Mac 的 Tab）把焦点给了被吸顶的栏挡住的东西：滚出来（ui/dom.js 的 revealOnTab / revealFocused；面板里的不在 .pane 里，不管）。
+// 只管 Tab 挪过去的：重画以后放回焦点（rerender、日历放回选中的那天、编辑页、左右滑关上以后的 focus({ preventScroll: true })）不能把用户滚走的页面拉回去
+revealOnTab(document, el => (el && el.closest ? el.closest('#main > .pane') : null), pane => scroller(pane));
 
 // ---------- 第一次点按时申请「不要清理本机数据」（Safari 要求在用户操作里） ----------
 let persistAsked = false;

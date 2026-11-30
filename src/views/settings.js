@@ -8,7 +8,7 @@
 // 开关 core/purge.js 的 PURGE_ENABLED 开着时（现在开着；deps.purgeEnabled 测试用）才有：存储里「其中 n 段没有条目在用」「删除修复存档」，
 //   同步页的「清理云端历史」（先确认：说清楚留下什么、旧版本的设备、备份、别的分支；成功后给 Mac 上换文件夹的步骤）、旧版本设备的提醒。
 //   停止同步、换到别的仓库时还有没从仓库删掉的录音：确认框里说一声（不受开关影响）。
-import { h, icon, copyText, download } from '../ui/dom.js';
+import { h, icon, copyText, download, topBar } from '../ui/dom.js';
 import { LANGS, LANG_LABELS, t } from '../i18n.js';
 import { SyncError, syncCode, parseSyncCode, syncPhase, tokenWarn, tokenExpired, tokenDaysLeft } from '../core/sync.js';
 import { buildBackup, readBackup, restoreBackup, restorePlan, backupFileName } from '../core/backup.js';
@@ -98,7 +98,7 @@ function quietRedraw(main, draw) {
 function mainPage(main, params, ctx, purgeOn) {
   const lang = ctx.lang(), langRow = LANG_ROW[lang] || LANG_ROW['zh-Hans'];
   const page = h('div.page.set');
-  main.append(h('header.page-head', null, h('h1.lt', null, t('nav.settings'))), page);
+  main.append(topBar(), h('header.page-head', null, h('h1.lt', null, t('nav.settings'))), page);   // 顶栏没有按钮也要有：吸顶，见 ui/dom.js 的 topBar
   let storageInfo = null;
   const bbox = backupBox(ctx, { onSaved: () => redraw.soon() });     // 跨重画保留：打包好的备份不会因为同步一下就没了
   // 「关于」里的「新版本已经下载好了」：跨重画是同一个元素（role=status），下载好的那一刻读屏才念得出来

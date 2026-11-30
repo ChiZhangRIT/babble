@@ -6,11 +6,11 @@
 // 翻月、选日子只换地址（ctx.replaceHash，不加历史记录、不整页重画）；自己管更新（返回 onChange）。
 // 页头下面和列表一样放「昨夜」卡片（views/night.js 的 nightBanner；每次打开建一个，重画页头时放回同一个）。
 // 那天的卡片和列表一样能左右滑（往左露出「删除」、往右露出「收藏」，点了按钮才做；ui/swipe.js）。
-import { h, icon } from '../ui/dom.js';
+import { h, icon, barBottom } from '../ui/dom.js';
 import { createSwipes } from '../ui/swipe.js';
 import { fmtDate, fmtMonth, fmtYear, monthKey, today, isISODate } from '../core/dates.js';
 import { pad2 } from '../core/util.js';
-import { entryCard, listHead } from './list.js';
+import { entryCard, listBar, listHead } from './list.js';
 import { nightBanner } from './night.js';
 
 // ---------- 纯计算（Node 里能测） ----------
@@ -120,7 +120,7 @@ export function render(main, params, ctx, deps = {}) {
   const syncHash = () => { if (own) ctx.replaceHash('/cal/' + (shownDay() || month)); };
 
   const head = h('div.list-head'), body = h('div.page.cal'), nightEl = nightBanner(ctx);
-  main.append(head, body);
+  main.append(listBar(ctx), head, body);
 
   // ---------- 操作 ----------
   function go(n) { month = shiftMonth(month, n); slide = n; syncHash(); draw(); }
@@ -257,7 +257,7 @@ export function render(main, params, ctx, deps = {}) {
       const el = body.querySelector(`.ecard[data-id="${CSS.escape(params.selected)}"]`);
       if (!el) return;
       const r = el.getBoundingClientRect(), box = main.getBoundingClientRect();
-      if (r.top < box.top || r.bottom > box.bottom) el.scrollIntoView({ block: 'nearest' });
+      if (r.top < Math.max(box.top, barBottom(el)) || r.bottom > box.bottom) el.scrollIntoView({ block: 'nearest' });   // 在吸顶的顶栏下面也算看不见
     });
   }
 

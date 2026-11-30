@@ -1,10 +1,10 @@
 // 梦话列表（#/）：标题和条数、「列表 | 日历」切换、「昨夜」卡片（床头模式，views/night.js）、待整理横幅、搜索（简繁互通）、筛选、按年 / 月分组的卡片。
 // 宽屏双栏时在左栏（params.pane === 'list'），params.selected 是右栏正在看的条目（高亮；j / k 换上一条下一条）。
 // 自己管更新（返回 onChange）：数据变了只重画标题和卡片，搜索框原样留着，不丢输入和光标。
-// 卡片（entryCard）和页头（listHead）日历页（views/calendar.js）也用。
+// 卡片（entryCard）、顶栏（listBar）和页头（listHead）日历页（views/calendar.js）也用。
 // 卡片上是整段原话（条目没有标题）：超过 16 行的先显示前 12 行，「展开全部」就地展开，这次打开 App 期间记住。
 // 卡片能左右滑（ui/swipe.js）：往左滑露出「删除」（同详情页的删除：进「最近删除」，10 秒内能撤销），往右滑露出「收藏 / 取消收藏」；滑开只是露出按钮，点了按钮才做。
-import { h, icon } from '../ui/dom.js';
+import { h, icon, topBar, barBottom } from '../ui/dom.js';
 import { createSwipes } from '../ui/swipe.js';
 import { audioPlayer } from '../ui/player.js';
 import { fmtEntryDate, fmtDate, fmtMonth, fmtYear, fmtDuration, monthKey } from '../core/dates.js';
@@ -157,7 +157,7 @@ export function entryCard(e, ctx, { q = '', selected = false, players = [], swip
   const moreBtn = folded.long ? h('button.c-more', { type: 'button', onclick: (ev) => {
     ev.preventDefault(); ev.stopPropagation();
     open = !open; opened.set(e.id, open); paint();
-    if (!open) { const r = card.getBoundingClientRect(); if (r.top < 0) card.scrollIntoView({ block: 'start' }); }   // 收起后卡片的开头在屏幕上面：滚回来
+    if (!open) { const r = card.getBoundingClientRect(); if (r.top < barBottom(card)) card.scrollIntoView({ block: 'start' }); }   // 收起后卡片的开头在屏幕上面（或在吸顶的顶栏下面）：滚回来
   } }) : null;
   function paint() {
     const f = foldLines(items, open);
@@ -197,15 +197,19 @@ export function entryCard(e, ctx, { q = '', selected = false, players = [], swip
   });
 }
 
-/** 「呓语」页头：导入 / 记一条、大标题和「列表 | 日历」切换、条数。mode: 'list' | 'cal' */
+/** 「呓语」的顶栏（吸顶，ui/dom.js 的 topBar）：导入 / 记一条。页面最前面放一次，重画页头时不动 */
+export function listBar(ctx) {
+  const { t } = ctx;
+  return topBar(
+    h('a.tb-btn', { href: '#/import' }, icon('import'), t('nav.import')),
+    h('a.tb-btn', { href: '#/new', title: t('nav.new') + ' (⌘N)' }, icon('plus'), t('nav.new')));
+}
+/** 「呓语」页头：大标题和「列表 | 日历」切换、条数（导入 / 记一条在上面的顶栏 listBar 里）。mode: 'list' | 'cal' */
 export function listHead(ctx, all, mode) {
   const { t } = ctx;
   const oldest = all[all.length - 1];
   const seg = (m, label) => h('button', { type: 'button', 'aria-pressed': String(mode === m), onclick: () => { if (mode !== m) ctx.setListMode(m); } }, label);
   return h('header.page-head', null,
-    h('div.toolbar', null,
-      h('a.tb-btn', { href: '#/import' }, icon('import'), t('nav.import')),
-      h('a.tb-btn', { href: '#/new', title: t('nav.new') + ' (⌘N)' }, icon('plus'), t('nav.new'))),
     h('div.lt-row', null,
       h('h1.lt', null, t('nav.list')),
       h('div.seg.lt-mode', { role: 'group', 'aria-label': t('cal.mode') }, seg('list', t('cal.list')), seg('cal', t('cal.cal')))),
@@ -236,7 +240,7 @@ export function render(main, params, ctx, deps = {}) {
     h('div.chips.list-chips', { role: 'group', 'aria-label': t('list.filters') }, chips));
   const head = h('div.list-head'), body = h('div.page.list-body');
   const nightEl = nightBanner(ctx);              // 「昨夜」卡片：每次打开列表建一个，自己读 babble-night、自己更新；重画页头时放回同一个
-  main.append(head, tools, body);
+  main.append(listBar(ctx), head, tools, body);
 
   function setQ(v) { ui.q = v; qInput.value = v; paintTools(); drawBody(); }
   function paintTools() {
@@ -308,7 +312,7 @@ export function render(main, params, ctx, deps = {}) {
       const el = body.querySelector(`[data-id="${CSS.escape(params.selected)}"]`);
       if (!el) return;
       const r = el.getBoundingClientRect(), box = main.getBoundingClientRect();
-      if (r.top < box.top || r.bottom > box.bottom) el.scrollIntoView({ block: 'nearest' });
+      if (r.top < Math.max(box.top, barBottom(el)) || r.bottom > box.bottom) el.scrollIntoView({ block: 'nearest' });   // 在吸顶的顶栏下面也算看不见
     });
   }
 

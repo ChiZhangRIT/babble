@@ -1,4 +1,4 @@
-import { h, download } from './dom.js';
+import { h, download, topBar } from './dom.js';
 import { readBackup, restorePlan } from '../core/backup.js';
 import { t } from '../i18n.js';
 
@@ -28,7 +28,8 @@ export function recoveryPanel(main, ctx) {
   const file = h('input', { type: 'file', hidden: true, accept: '.zip,.json,application/zip,application/json',
     onchange: e => { const selected = e.target.files?.[0]; e.target.value = ''; if (selected) return run(async () => { const backup = await readBackup(selected); await repair(backup.state, backup.clips, !!(backup.bad.length || backup.missing.length)); }); } });
   const original = ctx.recoveryExport();
-  main.replaceChildren(h('div.page', null, h('section.card.safe-mode', null,
+  // 最上面也是一行空的吸顶栏（dom.js 的 topBar）：这也是一个画面，iOS 26 主屏幕上的 App 才不在状态栏下面画模糊、糊掉标题（styles.css 的 .recovery-screen；照 PickNest）
+  main.replaceChildren(topBar(), h('div.page', null, h('section.card.safe-mode', null,
     h('h1', null, t('recovery.title')), h('p', null, t('recovery.intro')),
     ctx.storageIssue()?.code === 'unavailable' ? h('p', null, t('recovery.unavailable')) : null,
     h('p.muted', null, t('recovery.readable', { n: Object.values(ctx.state.data.entries).filter(e => !e.deleted).length })),

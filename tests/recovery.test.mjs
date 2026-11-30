@@ -114,6 +114,10 @@ test('真实 App 冷启动：损坏数据进入恢复页，不发起同步、不
     assert.equal(app.state.storageIssue().code, 'corrupt');
     assert.equal(app.state.getState().data.entries.e.text, '完整的测试记录');
     assert.ok(dom.doc.querySelector('.recovery-screen'));
+    // 恢复数据那一屏也是一个画面：第一行是空的吸顶栏（iOS 26 主屏幕 App 才不在状态栏下面画模糊、糊掉标题），标题在下面的卡片里
+    const kids = dom.doc.querySelector('.recovery-screen').children;
+    assert.deepEqual(kids.map(c => c.className || c.attrs.class), ['top-bar', 'page']);
+    assert.equal(kids[0].children[0].children.length, 0, '空的一行');
     assert.equal(dom.doc.querySelector('#main').children.length, 0);
     assert.notEqual(shell.getAttribute('inert'), null);
     await app.ctx.recovered;
