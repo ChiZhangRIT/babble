@@ -259,14 +259,34 @@ export function sheet(content, { title = '', foot = null, wide = false, cls = ''
   if (node) bodyEl.append(node);
   if (foot && foot.length) dlg.append(h('div.sheet-foot', null, foot));
   dlg.addEventListener('cancel', e => { e.preventDefault(); tryClose(); });
-  dlg.addEventListener('close', () => { dlg.remove(); if (onClose) onClose(); });
+  let unfit = null;
+  dlg.addEventListener('close', () => { if (unfit) unfit(); dlg.remove(); if (onClose) onClose(); });
   // 点遮罩关闭：按下和松开都在遮罩上才算（在输入框里拖选文字、松手落到遮罩上不算）
   let downOnBackdrop = false;
   dlg.addEventListener('pointerdown', e => { downOnBackdrop = e.target === dlg; });
   dlg.addEventListener('click', e => { if (e.target === dlg && downOnBackdrop) tryClose(); downOnBackdrop = false; });
   document.body.appendChild(dlg);
   dlg.showModal();
+  unfit = fitSheet(dlg);
   return api;
+}
+/**
+ * 手机上的面板贴着「看得见的区域」的底边：iOS 弹出键盘时看得见的区域（visualViewport）变矮、还会被整个往下推，
+ * 键盘收起来以后偶尔推不回来——面板贴着的是整页的底边，就跑到屏幕外面去了（遮罩挡着，别的也点不了）。
+ * 开着的时候跟着 visualViewport 算：离整页底边差多少（--sheet-kb，键盘那么高）、看得见的有多高（--sheet-vh）；styles.css 手机那段用这两个。→ 停止跟着
+ */
+function fitSheet(dlg) {
+  const vv = window.visualViewport;
+  if (!vv || !vv.addEventListener) return null;
+  const fit = () => {
+    if (!dlg.open) return;
+    dlg.style.setProperty('--sheet-kb', Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height))) + 'px');
+    dlg.style.setProperty('--sheet-vh', Math.round(vv.height) + 'px');
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  fit();
+  return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); };
 }
 /** house-ledger 的写法：openSheet({ title, body, foot, wide, onClose, beforeClose }) */
 export const openSheet = (o = {}) => sheet(o.body, o);

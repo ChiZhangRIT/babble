@@ -214,7 +214,7 @@ export function renameClipSheet(ctx, clip, i, onSave) {
       h('button.btn.primary', { type: 'button', onclick: () => save() }, t('common.save'))],
   });
   function save() { s.close(); onSave(input.value); }
-  setTimeout(() => { input.focus(); input.select(); }, 0);
+  input.focus(); input.select();          // 在点按里就把焦点给输入框：iOS 才会马上弹出键盘（放到 setTimeout 里键盘不一定出来，页面却被挪动）
   return s;
 }
 /** 分享出去的文字：日期行、空一行、原话（原样；条目没有标题） */

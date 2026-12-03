@@ -40,7 +40,7 @@ function env({ enabled = true, sync = false, confirmed = null, saveOk = true, cl
   const clip = async (name, { age = 2 * HOUR, uploaded = false } = {}) => {
     const r = await audio.putClip(blob(name), { mime: 'audio/mp4', uploaded });
     const rec = audio.clips.get(r.sha256);
-    rec.addedAt = rec.touchedAt = Date.now() - age;
+    rec.addedAt = rec.touchedAt = (clock ? clock.t : Date.now()) - age;      // 和 purger 用同一个钟（传了 clock 时）：不然离 T0 越久，测出来的时间越不对
     return r.sha256;
   };
   return { box, audio, night, storage, local, calls, journal, p, put, clip, has: (sha) => audio.clips.has(sha) };
