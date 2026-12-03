@@ -5,7 +5,7 @@
 //   多声道取平均）→ m4a.js 编成 AAC-LC 48 kbps（编码器不支持 24 kHz 就 16 kHz 32 kbps）→ 解码回来和那份单声道核对（同床头模式：时长差 ≤ 0.15 秒、音量、丢段、对齐）。
 //   多声道平均以后比最响的那个声道小 10 dB 以上（两个声道反相、互相抵消：平均出来几乎是静音，核对只和平均的比，看不出来）→ 不转。
 //   编出来没比原文件小一成以上（原文件本来就是低码率的 MP3、AAC 的 CAF…：再压一遍只会更糊）→ 不转（why 'bigger'）。
-//   解码、编码排着一个个来（详情页、编辑页、导入页同时加也是）：iPhone 上一次只解一个。
+//   解码、编码排着一个个来（详情页、编辑页、导入页同时加也是；剪辑录音的解码、编码也排在同一队里，heavyTask）：iPhone 上一次只解一个。
 // 转不了 → 原样存原来的文件，why 说为什么（界面上一个文件说一句，keptKey）：'unsupported'（浏览器编不了 / 解不了）、'long'（知道时长、超过 30 分钟：
 //   iPhone 上解码出来的声音太占内存）、'big'（文件大于 400 MB；读不出时长、文件又大于 16 MB；WAV 的声道多、解出来太占内存）、'decode'（解码不了）、
 //   'timeout'（解码、编码、问编码器支不支持都有时限）、'check'（核对不过、多声道抵消了）、'bigger'、'error'。
@@ -49,7 +49,7 @@ function within(p, ms) {
 export const isAacMp4 = (buf) => mp4AudioCodec(buf) === 'aac';
 
 /**
- * WAV（RIFF / WAVE）的时长、声道数：fmt 里的 byteRate、声道数，data 的长度（写成 0 或 0xFFFFFFFF 的按到文件结尾）→ { sec, channels } | null（不是 WAV、读不出）。
+ * WAV（RIFF / WAVE）的时长、声道数、采样率：fmt 里的 byteRate、声道数、采样率，data 的长度（写成 0 或 0xFFFFFFFF 的按到文件结尾）→ { sec, channels, rate } | null（不是 WAV、读不出）。
  * 只要文件开头（data 块的头）就够了
  * @param {ArrayBuffer|ArrayBufferView} buf
  * @param {number} [total] 整个文件多大（buf 只是开头时给）
@@ -60,13 +60,13 @@ export function wavFormat(buf, total) {
     const tag = (p) => String.fromCharCode(dv.getUint8(p), dv.getUint8(p + 1), dv.getUint8(p + 2), dv.getUint8(p + 3));
     if (dv.byteLength < 20 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
     const size = Number.isFinite(total) && total > 0 ? total : dv.byteLength;
-    let rate = 0, channels = 0;
+    let rate = 0, channels = 0, sampleRate = 0;
     for (let p = 12; p + 8 <= dv.byteLength;) {
       const id = tag(p), len = dv.getUint32(p + 4, true);
-      if (id === 'fmt ' && p + 16 <= dv.byteLength) { channels = dv.getUint16(p + 10, true); rate = dv.getUint32(p + 16, true); }
+      if (id === 'fmt ' && p + 16 <= dv.byteLength) { channels = dv.getUint16(p + 10, true); sampleRate = dv.getUint32(p + 12, true); rate = dv.getUint32(p + 16, true); }
       if (id === 'data') {
         const n = len === 0 || len === 0xffffffff || p + 8 + len > size ? size - p - 8 : len;
-        return rate > 0 && n > 0 ? { sec: Math.round(n / rate * 1000) / 1000, channels: channels || null } : null;
+        return rate > 0 && n > 0 ? { sec: Math.round(n / rate * 1000) / 1000, channels: channels || null, rate: sampleRate || null } : null;
       }
       p += 8 + len + (len & 1);
     }
@@ -77,12 +77,13 @@ export function wavFormat(buf, total) {
 export const wavDurationSec = (buf, total) => { const f = wavFormat(buf, total); return f ? f.sec : null; };
 
 let heavy = Promise.resolve();
-/** 解码、编码排着一个个来（不管哪个页面调的）：排队的时候不算时限 */
-function oneAtATime(fn) {
+/** 解码、编码排着一个个来（不管哪个页面调的：导入转 m4a、剪辑录音）：排队的时候不算时限 */
+export function heavyTask(fn) {
   const run = heavy.then(fn);
   heavy = run.then(() => {}, () => {});
   return run;
 }
+const oneAtATime = heavyTask;
 
 /**
  * 选来的录音文件 → 要存的那份（不存，只算）：

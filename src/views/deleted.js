@@ -1,7 +1,8 @@
 // 最近删除（#/deleted）：删除的梦话（新删的在前）和从梦话里移除的录音（新移除的在前），都能逐条恢复。
 // 点一条梦话先看看原话、听一下录音（详情页只读显示，也能恢复）；有录音的那一行写着几段、多长。
 // 移除的录音就地能听，点文字那一栏（名字、「来自 …」）去那条。恢复后其他设备同步时也会一起恢复。
-// 删除时签了名（deletedBy）的显示是谁、用哪台设备删的。
+// 删除时签了名（deletedBy）的显示是谁、用哪台设备删的。剪辑录音换下来的原来那段写「剪辑前的原录音」（记录上有 editedInto，core/clipOps.js）。
+// 移到别的条目去的录音（记录上有 movedTo）只要那边还在用、或者那边的「移除的录音」里有它就不列、不算数（store.js 的 hiddenMove），那边永久删除时跟着一起删。
 // 不放进来的：录音页「放弃这段录音」整条丢掉的（discarded，没有字也没有录音了：恢复了也只是一条空的）、永久删除过的（墓碑）。
 // 已删除的梦话里移除过的录音跟着那条走（不单列，那一行说一声有几段）：一起恢复，一起永久删除。
 // 开关是 core/purge.js 的 PURGE_ENABLED（现在开着）。开着时有：每一项的「永久删除」和还剩几天、
@@ -21,7 +22,7 @@ import { previewLines } from '../core/dialogue.js';
 import { clipName } from '../core/clips.js';
 import { fmtBytes } from '../core/util.js';
 import { PURGE_ENABLED } from '../core/purge.js';
-import { claimShas } from '../core/store.js';
+import { claimShas, hiddenMove, audioHolders, movedUpstream } from '../core/store.js';
 import { sayNodes } from './entry.js';
 import { entryLabel } from './record.js';
 import { byLabel } from './device.js';
@@ -59,15 +60,16 @@ export function oldDevices(ctx) {
   return (st.oldDevices || []).filter(Boolean).join(listSep(ctx.lang()));
 }
 
-/** 这段录音还有几条别的梦话在用（永久删除了的不算）：确认框里说「那里的会留着」 */
+/** 这段录音还有几条别的梦话在用（永久删除了的不算；移到这一条来的移动记录跟着一起永久删除，也不算）：确认框里说「那里的会留着」 */
 export function sharedCount(state, id, sha) {
+  const up = new Set(movedUpstream(state, [{ id, sha256: sha }]).map(u => u.id));
   return Object.values((state && state.data && state.data.entries) || {}).filter(e => e.id !== id && !e.purged
-    && [...(e.audio || []), ...(e.removedAudio || [])].some(a => a.sha256 === sha)).length;
+    && ((e.audio || []).some(a => a.sha256 === sha) || (!up.has(e.id) && (e.removedAudio || []).some(a => a.sha256 === sha)))).length;
 }
 /** 这次要永久删除的（entries [{ id }]、clips [{ id, sha256 }]）里的录音 shas，和删完以后还有梦话在用的录音 kept（不在这次里、没永久删除的梦话的 audio、removedAudio） */
 function purgeShas(state, entries = [], clips = []) {
   const E = (state && state.data && state.data.entries) || {}, ids = new Set(entries.map(x => x.id));
-  const own = new Set(clips.map(c => c.id + '|' + c.sha256)), shas = new Set(clips.map(c => c.sha256)), kept = new Set();
+  const own = new Set([...clips, ...movedUpstream(state, clips)].map(c => c.id + '|' + c.sha256)), shas = new Set(clips.map(c => c.sha256)), kept = new Set();   // 移到这几段那里来的移动记录跟着一起删
   for (const { id } of entries) for (const a of [...((E[id] || {}).audio || []), ...((E[id] || {}).removedAudio || [])]) shas.add(a.sha256);
   for (const e of Object.values(E)) {
     if (!e || e.purged || ids.has(e.id)) continue;
@@ -169,7 +171,7 @@ export function render(main, params, ctx, { purgeEnabled: purgeOn = PURGE_ENABLE
   const lang = ctx.lang();
   const sp = () => ctx.state.settings.speakers;
   // busy：正在永久删除的是哪一项（'e:<id>'、'c:<id>:<sha>'、'o:<sha>'、全部 'all'、没有梦话在用的全部 'orphans'）；那一项的按钮写「正在永久删除…」，别的都先不能点
-  let players = [], busy = null, finding = false, sig = null;
+  let players = [], busy = null, finding = false, sig = null, holders = null;   // holders：这次画的时候算一次的 audioHolders（看移走的录音在不在别处）
 
   const navbar = () => h('header.navbar', null,
     h('button.back', { type: 'button', onclick: () => ctx.back('/settings') }, icon('back'), t('nav.settings')),
@@ -184,7 +186,7 @@ export function render(main, params, ctx, { purgeEnabled: purgeOn = PURGE_ENABLE
   // 日期时间 + 第一句原话（条目没有标题）；什么都没写 →「还没写原话」
   const entryRow = (e) => {
     const line = previewLines(e.text, sp(), 1)[0], by = byLabel(deletionBy(e), sp());
-    const n = (e.removedAudio || []).length, what = entryLabel(e, sp(), lang), clips = e.audio || [];
+    const n = (e.removedAudio || []).filter(x => !hiddenMove(ctx.state, e.id, x, holders || (holders = audioHolders(ctx.state)))).length, what = entryLabel(e, sp(), lang), clips = e.audio || [];
     // 有录音的（多半是误录的、还没写原话）：写着几段、多长，点进去能听（永久删除前听一下）
     const secs = clips.reduce((x, c) => x + (Number(c.durationSec) || 0), 0), dur = secs > 0 ? fmtDuration(secs) : '';
     // 里面移除过的录音跟着这条走（不在「移除的录音」里单列）：说一声，开关开着是「会一起删掉」，关着是「恢复以后回到移除的录音」
@@ -210,6 +212,7 @@ export function render(main, params, ctx, { purgeEnabled: purgeOn = PURGE_ENABLE
     const dur = fmtDuration(item.durationSec), left = leftText(ctx, 'c:' + entryId + ':' + sha, purgeOn);
     const name = clipName(item) || t('deleted.clipFallback'), from = e ? entryLabel(e, sp(), lang) : null;
     const body = [h('span.del-name', null, name, dur ? h('small', null, ' · ' + dur) : null),
+      Array.isArray(item.editedInto) ? h('span.del-edited', null, t('deleted.clipEdited')) : null,
       from ? h('span.del-from', null, t('deleted.clipFrom', { what: from })) : null,
       h('span.del-at', null, t('deleted.removedAt', { time: fmtInstant(item.removedAt, lang) }), left ? ' · ' + left : '')];
     const what = [name, from].filter(Boolean).join(' · ');
@@ -301,6 +304,7 @@ export function render(main, params, ctx, { purgeEnabled: purgeOn = PURGE_ENABLE
 
   // ---------- 画 ----------
   function build() {
+    holders = null;
     const list = deletedEntries(ctx.state), clips = removedList(ctx), old = purgeOn ? oldDevices(ctx) : '';
     const any = list.length + clips.length > 0;
     const hint = t(purgeOn ? 'deleted.hintPurge' : 'deleted.hint');

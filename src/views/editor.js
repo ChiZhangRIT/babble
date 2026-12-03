@@ -11,6 +11,8 @@
 //   「另存为新的一条」（确认以后：正在改的字存成一条待整理，只带这次加的录音、不带永久删除了的）和「丢掉」，没有就只说一句。
 //   这次录的、还没存进条目的录音「丢掉」时也照样单独存成一条（同离开）。
 // 「添加录音」选的文件要先转成 m4a（几秒到十几秒）：转的时候点保存，等转完一起保存；转的时候离开，先问（确认了就不存这些录音）。
+// 每段录音的 ⋯（entry.js 的 clipMenu）：剪辑… / 移到另一条梦话… / 单独成一条——这些不跟着「保存」，马上就存进条目（能撤销）。
+//   这里有没保存的修改（或者是这次刚加的录音、新的一条）就先问「先保存这次的修改吗？」，保存了再接着做（save 的 after）；没修改就直接离开编辑页接着做。
 // deps（测试用）：purgeEnabled 换掉 core/purge.js 的 PURGE_ENABLED（只影响说法：移除的录音 30 天后自动永久删除）；m4a：选来的录音转 m4a 时 importM4a 的选项。
 import { h, icon } from '../ui/dom.js';
 import { audioPlayer, stopAll } from '../ui/player.js';
@@ -19,8 +21,8 @@ import { today, nowTime, isISODate, isTime, localParts, systemTz, fmtEntryDate, 
 import { createRecorder } from '../core/recorder.js';
 import { EDIT_PREFIX, readDraft, clipOf, recTimeFields } from '../core/drafts.js';
 import { REACTIONS, replaceText, writeTools, insertLine, startTemplate, keepFocus } from '../ui/writer.js';
-import { AUDIO_ACCEPT, readClipFiles, clipCaption, renameClipSheet } from './entry.js';
-import { renameClip } from '../core/clips.js';
+import { AUDIO_ACCEPT, readClipFiles, clipCaption, renameClipSheet, clipMenu, openMove, splitOff } from './entry.js';
+import { renameClip, clipLabel } from '../core/clips.js';
 import { saveFile } from './record.js';
 import { PURGE_ENABLED } from '../core/purge.js';
 import { t } from '../i18n.js';
@@ -256,9 +258,34 @@ export function render(main, params, ctx, deps = {}) {
         players.push(p);
         return h('div.ed-clip', null, p,
           h('div.ed-clip-foot', null, clipCaption(c, i, () => renameSheet(c, i)),
-            h('button.link-btn.danger', { type: 'button', onclick: () => removeClip(c) }, t('edit.removeClip'))));
+            h('span.ed-clip-acts', null,
+              h('button.icon-btn.ed-clip-more', { type: 'button', 'aria-label': t('clip.moreLabel', { name: clipLabel(c, i, (n) => t('clip.fallback', { n })) }), title: t('common.more'),
+                onclick: () => clipNow(c.sha256) }, icon('more')),
+              h('button.link-btn.danger', { type: 'button', onclick: () => removeClip(c) }, t('edit.removeClip')))));
       }),
       h('button.btn.small.ed-add', { type: 'button', onclick: () => fileInput.click() }, icon('plus'), t('edit.addAudio')));
+  }
+  // ⋯：剪辑 / 移到另一条 / 单独成一条马上存进条目（不跟着「保存」）。有没保存的修改先问一句、保存了再接着做；没有就离开编辑页接着做
+  function clipNow(sha) {
+    const like = { id: targetId, audio: w.audio, text: w.text === template.text ? '' : w.text, note: w.note, draft: w.draftText.trim() ? { text: w.draftText } : null };
+    clipMenu(ctx, isNew ? targetId : id, sha, async (what) => {
+      if (saving) return;
+      if (isNew || isDirty() || addedSha.has(sha) || adding) {
+        if (!(await ctx.confirm({ message: t('edit.clipNowMsg'), confirmLabel: t('edit.clipNowOk') }))) return;
+        await save(false, { after: (tid) => clipThen(what, tid, sha) });
+      } else { saved = true; dropDraft(); clipThen(what, id, sha); }
+    }, { rename: false, entry: like });
+  }
+  /** 存好了（或者本来就没修改）：离开编辑页，接着剪辑 / 移动。剪辑：换成剪辑页（返回时回到详情页）；移动：回详情页，面板在上面打开 */
+  function clipThen(what, tid, sha) {
+    const detail = '/e/' + enc(tid);
+    if (what === 'edit') {
+      if (isNew) Promise.resolve(ctx.navigate(detail, { replace: true })).then(() => ctx.navigate(detail + '/clip/' + sha));
+      else ctx.navigate(detail + '/clip/' + sha, { replace: true });
+      return;
+    }
+    if (isNew) ctx.navigate(detail, { replace: true }); else ctx.back(backTo);
+    if (what === 'move') openMove(ctx, tid, sha); else if (what === 'split') splitOff(ctx, tid, sha);
   }
   // 改名先改在工作副本里，跟着「保存」一起存（取消就不改）
   function renameSheet(c, i) {
@@ -456,14 +483,15 @@ export function render(main, params, ctx, deps = {}) {
 
   // ---------- 保存 ----------
   let saving = false;
-  async function save(markDone = false) {
+  /** after(条目 id)：存好以后不回去，交给它接着做（录音的 ⋯）；没存成（存不下、日期不对、永久删除了）不调 */
+  async function save(markDone = false, { after = null } = {}) {
     if (saving) return;
     if (recBusy()) { saving = true; await stopRec('user'); saving = false; if (gone) return; }       // 正在录：先停下存好，录到的一起保存
     if (adding) { await waitAdds(); if (gone) return; }                                                // 选的录音还在转 m4a：转完一起保存
     const later = takeWaitNotes();
     if (!isISODate(w.date)) { dateErr.hidden = false; dateInput.focus(); return; }
     if (purged || (!isNew && tombOf(id))) { toPurged(); return; }               // 永久删除了：存不进去（ctx.update 也不会写）
-    if (!isNew && !isDirty() && !markDone) { saved = true; dropDraft(); ctx.back(backTo); return; }
+    if (!isNew && !isDirty() && !markDone) { saved = true; dropDraft(); if (after) after(id); else ctx.back(backTo); return; }
     // 新建但什么都没写（只有预填的「👰🏻‍♀️ “”」）：不建空条目，直接回去
     if (isNew && w.text === template.text && !w.note.trim() && !w.draftText.trim() && !w.audio.length) { saved = true; dropDraft(); ctx.back(backTo); return; }
     if (isNew && tombOf(targetId)) targetId = ctx.newEntry({}).id;     // 上次没存成的那个 id 在别处永久删除了：换一个
@@ -503,12 +531,12 @@ export function render(main, params, ctx, deps = {}) {
     saved = true; saveFailed = false;
     dropDraft();
     inlineSha.clear();
-    if (isNew) ctx.navigate('/e/' + enc(targetId), { replace: true });
+    if (isNew) { if (after) after(targetId); else ctx.navigate('/e/' + enc(targetId), { replace: true }); }
     else {
       const note = removedN ? t(purgeOn ? 'edit.removedNotePurge' : 'edit.removedNote', { n: removedN }) : null;
       if (markDone && doneUndoPending) ctx.toast([t('entry.doneToast'), note, ...later].filter(Boolean).join('\n'), { ms: 10000, action: { label: t('common.undo'), run: () => ctx.undo() } });
       else ctx.toast([t('edit.saved'), note, ...later].filter(Boolean).join('\n'), { ms: later.length ? 9000 : note ? 6000 : 1600 });
-      ctx.back(backTo);
+      if (after) after(id); else ctx.back(backTo);
     }
   }
   const cancel = () => ctx.back(purged ? '/' : backTo);

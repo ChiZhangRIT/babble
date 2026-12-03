@@ -208,18 +208,27 @@ test('同一段录音在两条里：一条的记号只管它自己，另一条�
 
 // ---------- 随机：交换律、合并自己不变、经过同一个仓库一定收敛 ----------
 function rng(seed) { return () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; }
-/** 几台设备从同一份开始，随机地改原话、移除 / 放回 / 加录音、永久删除移除的录音、删除 / 恢复 / 永久删除，中间偶尔两两合并 */
-function histories(rnd, n) {
+/** 几台设备从同一份开始，随机地改原话、移除 / 放回 / 加录音、永久删除移除的录音、删除 / 恢复 / 永久删除，中间偶尔两两合并。
+ *  edits：也剪辑录音（一段换成新的一段，原来的进「移除的录音」带 editedInto，同 core/clipOps.js 的 applyClipEdit） */
+function histories(rnd, n, { edits = false } = {}) {
   const one = a => a[Math.floor(rnd() * a.length)];
-  let now = 1000, k = 0;
+  let now = 1000, k = 0, made = 0;
   const base = E({ updatedAt: now, audio: [item(A, now), item(B, now)] });
   const Dv = Array.from({ length: n }, () => base);
   for (let step = 0; step < 10; step++) {
     now += Math.floor(rnd() * 3) * 500 + 1;
     const i = Math.floor(rnd() * n), c = Dv[i], at = Math.max(now, c.updatedAt + 1);
     if (c.purged) continue;
-    const op = one(['text', 'remove', 'restore', 'add', 'purgeClip', 'del', 'undel', 'purge', 'sync', 'sync']);
+    const op = one(['text', 'remove', 'restore', 'add', 'purgeClip', 'del', 'undel', 'purge', 'sync', 'sync', ...(edits ? ['edit', 'edit'] : [])]);
     let next = null;
+    if (op === 'edit' && c.audio.length && !c.deleted) {
+      const x = one(c.audio), y = sha('123456789'[made++ % 9]);
+      if (![...c.audio, ...(c.removedAudio || [])].some(a => a.sha256 === y)) {
+        const { restoredAt, ...plain } = x;
+        const out = item(y, now, { editedFrom: [{ sha256: x.sha256, from: 0, to: 1 }] });
+        next = E({ ...c, audio: c.audio.map(a => (a === x ? out : a)), removedAudio: [...(c.removedAudio || []).filter(r => r.sha256 !== x.sha256), { ...plain, removedAt: at, editedInto: [y] }], updatedAt: at });
+      }
+    }
     if (op === 'text') next = E({ ...c, text: '“' + now + '”', updatedAt: at });
     else if (op === 'remove' && c.audio.length) { const x = one(c.audio); next = E(trackRemoved(c, { ...c, audio: c.audio.filter(a => a !== x), updatedAt: at }, now)); }
     else if (op === 'restore' && c.removedAudio) next = restoreRemovedRecord(c, one(c.removedAudio).sha256, now);
@@ -253,6 +262,37 @@ test('随机：几台设备经过同一个仓库同步（每台拉下来合并�
   const rnd = rng(11);
   for (let run = 0; run < 300; run++) {
     const Dv = histories(rnd, 3 + Math.floor(rnd() * 3));
+    let repo = null, pass = 0;
+    for (; pass < 6; pass++) {
+      let changed = false;
+      for (const i of [...Dv.keys()].sort(() => rnd() - 0.5)) {
+        const m = repo ? pickEntry(Dv[i], repo) : Dv[i];
+        if (canon(m) !== canon(Dv[i]) || canon(m) !== canon(repo)) changed = true;
+        Dv[i] = repo = m;
+      }
+      if (!changed) break;
+    }
+    assert.ok(pass < 3, '三轮以内不再变');
+    for (const x of Dv) assert.equal(canon(x), canon(repo));
+  }
+});
+
+test('随机（也剪辑录音）：合并和顺序无关、合并自己不变、再合并不变；经过同一个仓库三轮以内都一样；剪好的录音不会哪条都不在', () => {
+  const rnd = rng(23);
+  for (let run = 0; run < 300; run++) {
+    const Dv = histories(rnd, 3 + Math.floor(rnd() * 3), { edits: true });
+    for (const x of Dv) {
+      assert.equal(canon(pickEntry(x, x)), canon(x));
+      for (const y of Dv) {
+        const m = pickEntry(x, y);
+        assert.equal(canon(m), canon(pickEntry(y, x)));
+        assert.equal(canon(pickEntry(x, m)), canon(m));
+        // 剪好的那段（哪一份的 audio 里有，带着 editedFrom）：合出来也在（audio 或「移除的录音」里），除非被记号盖住
+        if (m.purged) continue;
+        const have = new Set([...m.audio, ...(m.removedAudio || [])].map(a => a.sha256)), G = new Set((m.gone || []).map(g => g.sha256));
+        for (const e of [x, y]) for (const a of e.purged ? [] : e.audio) if (a.editedFrom && !G.has(a.sha256)) assert.ok(have.has(a.sha256), '剪好的那段还在');
+      }
+    }
     let repo = null, pass = 0;
     for (; pass < 6; pass++) {
       let changed = false;

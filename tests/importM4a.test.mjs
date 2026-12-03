@@ -151,7 +151,7 @@ test('超过 30 分钟不转（long）：已知时长超了 → 不解码；解�
   assert.equal(b.ac.decoded, 0);
   // WAV 的头：6 个声道、20 分钟（声道 × 秒 = 2 小时 > 30 分钟立体声）→ big；同样长的单声道照样解码
   const six = wavBytes(Array.from({ length: 6 }, (_, c) => tone(100, c + 1)), 24000, { byteRate: 1 });
-  assert.deepEqual(wavFormat(six), { sec: 1200, channels: 6 });
+  assert.deepEqual(wavFormat(six), { sec: 1200, channels: 6, rate: 24000 });          // rate：剪辑录音时看来源的采样率
   assert.ok(1200 * 6 > MAX_CH_SEC && 1200 <= MAX_SEC);
   r = await importM4a({ blob: new Blob([six], { type: 'audio/wav' }) }, b.opts);
   assert.equal(r.why, 'big');

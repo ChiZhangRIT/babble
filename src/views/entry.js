@@ -2,25 +2,33 @@
 // 气泡：NN 在左（浅玫瑰底 + 头像表情），我在右（卡片底）；只有表情的反应画成大表情；旁白居中；空行是分段；
 // 引号里是说的话（楷体），引号外是动作 / 环境（普通字体、小一点、淡一点）；整行都是动作的画成浅浅的「动作」气泡（sayNodes，列表卡片也用）。
 // 「👰🏻‍♀️：」后面跟着录音的地方画成「🎙 录音」小标签，点了滚到播放器。
-// 每段录音上面是它的名字（clips.js 的显示名），点了改名（renameClipSheet，编辑页也用）。
+// 每段录音上面是它的名字（clips.js 的显示名），点了改名（renameClipSheet，编辑页也用）；右边的 ⋯（clipMenu，编辑页也用）：剪辑…（#/e/<id>/clip/<sha>，
+//   views/clipedit.js）、移到另一条梦话…（openMove：同一天、前后几天、最近的、搜索）、单独成一条（splitOff：新的一条待整理）、改名字。
+//   移动马上就改（core/clipOps.js 的 moveClip），提示条上能撤销（undoMove）；这条移完就空了（没有录音也没有字）先问要不要一起删掉，
+//   删掉了就换到那条（不停在已经删除的这条上），撤销时再换回来。
+//   正在转文字的那段不能剪辑、移动（转完的字要写回这一段）；只有这一段、又没写字的不能单独成一条（就是一模一样的一条）。
 // 自己管更新（返回 onChange）：数据变了原地重画、保留滚动；删除后正在离开时不重画。
 // 已删除的（从「最近删除」点进来）只读地看一眼原话、听一下录音，能恢复；core/purge.js 的 PURGE_ENABLED 开着时（现在开着；deps.purgeEnabled 测试用）
 // 还能在这里永久删除（同「最近删除」的确认框，删了回「最近删除」）、看到还剩几天。永久删除了的（墓碑）只说一句「已经永久删除」。
 // deps.player（测试用）换掉已删除那条的播放器；deps.m4a（测试用）：导入的录音转 m4a 时 importM4a 的选项。
-// 也导出给别的页面用的：readClipFiles（选来的录音文件 → 转成 m4a → 存进本机录音库）、chatView、sayNodes、clipCaption、renameClipSheet。
-// #/e/<id>/history（params.sub === 'history'）是修改记录页，在 views/history.js。
+// 也导出给别的页面用的：readClipFiles（选来的录音文件 → 转成 m4a → 存进本机录音库）、chatView、sayNodes、clipCaption、renameClipSheet、clipMenu、openMove、splitOff。
+// #/e/<id>/history（params.sub === 'history'）是修改记录页，在 views/history.js；#/e/<id>/clip/<sha>（params.sub === 'clip'）是剪辑录音，在 views/clipedit.js。
 import { h, icon, copyText, download } from '../ui/dom.js';
 import { audioPlayer } from '../ui/player.js';
 import { clipTranscriber, draftView } from '../ui/stt.js';
-import { fmtEntryDate, fmtDate, fmtTime, fmtYear, fmtInstant, localParts, systemTz } from '../core/dates.js';
-import { parseDialogue, firstNNLine, segments, isDescOnly } from '../core/dialogue.js';
+import { fmtEntryDate, fmtDate, fmtTime, fmtYear, fmtInstant, fmtDuration, localParts, systemTz } from '../core/dates.js';
+import { parseDialogue, firstNNLine, segments, isDescOnly, previewLines } from '../core/dialogue.js';
 import { highlight } from '../core/search.js';
 import { clipLabel, clipFileStem, ownName, origBase, renameClip, CLIP_NAME_MAX } from '../core/clips.js';
 import { readAudioHeader } from '../core/mp4meta.js';
 import { mimeForFile, baseMime, extForMime } from '../core/audioStore.js';
 import { importM4a, wavDurationSec, keptKey } from '../core/importM4a.js';
 import { sha256Hex } from '../core/sha256.js';
-import { clipKeys } from '../core/store.js';
+import { clipKeys, hiddenMove, audioHolders } from '../core/store.js';
+import { moveClip, undoMove, moveTargets, leavesEmpty, canSplitOff, splitOffFields } from '../core/clipOps.js';
+import { job as sttJob, isRunning as sttRunning } from '../core/transcribe.js';
+import { entryLabel } from './record.js';
+import { render as renderClipEdit } from './clipedit.js';
 import { splitExt, sanitizeFileName } from '../core/util.js';
 import { t } from '../i18n.js';
 import { render as renderHistory, lastEditedLine, fmtAgo } from './history.js';
@@ -217,6 +225,149 @@ export function renameClipSheet(ctx, clip, i, onSave) {
   input.focus(); input.select();          // 在点按里就把焦点给输入框：iOS 才会马上弹出键盘（放到 setTimeout 里键盘不一定出来，页面却被挪动）
   return s;
 }
+// ---------- 录音的 ⋯：剪辑、移到另一条、单独成一条 ----------
+/** 这段录音正在转文字（ui/stt.js 的任务 key 是「条目 id|sha」） */
+const sttBusy = (id, sha) => { const j = sttJob(); return !!j && sttRunning(j) && j.key === id + '|' + sha; };
+/**
+ * 录音的 ⋯ 面板（详情页、编辑页共用）：剪辑… / 移到另一条梦话… / 单独成一条 / 改名字（rename: false 不要这一行）。
+ * 点了 → go('edit' | 'move' | 'split' | 'rename')。正在转文字的那段前三行不能点；只有这一段又没字的「单独成一条」不能点（下面一行小字说为什么）。
+ * entry：按这个算（编辑页给工作副本：没保存的字也算），不给就是 ctx.entry(id)
+ */
+export function clipMenu(ctx, id, sha, go, { rename = true, entry = null } = {}) {
+  const e = entry || ctx.entry(id), i = e ? (e.audio || []).findIndex(a => a.sha256 === sha) : -1;
+  if (i < 0) return null;
+  const busy = sttBusy(id, sha), lone = !canSplitOff(e, sha);
+  return ctx.sheet((api) => {
+    const row = (ic, label, what, { hint = null, off = null } = {}) => h('button.group-row.e-menu-row', { type: 'button', disabled: !!off, dataset: { act: what },
+      onclick: () => { api.close(); go(what); } }, icon(ic), h('span.e-menu-t', null, h('span', null, label), (off || hint) ? h('small', null, off || hint) : null));
+    const stt = busy ? t('clip.menuBusyStt') : null;
+    return h('div.group.e-menu', null,
+      row('scissors', t('clip.menuEdit'), 'edit', { hint: t('clip.menuEditHint'), off: stt }),
+      row('moveTo', t('clip.menuMove'), 'move', { off: stt }),
+      row('plus', t('clip.menuSplitOff'), 'split', { hint: t('clip.menuSplitOffHint'), off: stt || (lone ? t('clip.menuOnlyOne') : null) }),
+      rename ? row('pencil', t('clip.menuRename'), 'rename') : null);
+  }, { title: clipLabel(e.audio[i], i, fallbackName), cls: 'e-menu-sheet clip-menu-sheet' });
+}
+
+/** 「这条就空了」的面板里这条怎么叫：日期时间 · 第一句（record.js 的 entryLabel） */
+const whatOf = (ctx, e) => entryLabel(e, ctx.state.settings.speakers, ctx.lang());
+/** 移动提示里那条怎么叫（短，手机上一两行）：和这条同一天 → 只说时间（不知道时间就是日期）；别的日子 → 月日（不同年才带年份）和时间。不带原话 */
+function shortWhat(ctx, e, src) {
+  const lang = ctx.lang(), time = fmtTime(e.time, lang);
+  if (src && e.date === src.date && time) return time;
+  return fmtEntryDate(e, lang, { year: !!src && String(e.date).slice(0, 4) !== String(src.date).slice(0, 4), sep: daySep(lang) });
+}
+/** 这条移完就空了：问要不要一起删掉 → true（删掉）| false（留着）| null（关掉面板：不移） */
+function askEmpty(ctx, src) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const s = ctx.sheet(h('p.confirm-msg', null, t('move.emptyMsg', { what: whatOf(ctx, src) })), {
+      title: t('move.emptyTitle'), cls: 'confirm mv-empty', onClose: () => resolve(answer),
+      foot: [h('button.btn', { type: 'button', onclick: () => { answer = false; s.close(); } }, t('move.emptyKeep')),
+        h('button.btn.primary', { type: 'button', onclick: () => { answer = true; s.close(); } }, t('move.emptyDelete'))],
+    });
+  });
+}
+/** 录音文件头里的录音时间（单独成一条、这段没有开始时刻时用；最多等 1 秒，只看本机的） */
+async function headerTime(ctx, sha) {
+  const late = (p) => Promise.race([p, new Promise(r => setTimeout(() => r(null), 1000))]);
+  try {
+    const rec = await late(Promise.resolve(ctx.audio.getClip(sha)));
+    if (!rec || !rec.blob) return null;
+    const h0 = await late(readAudioHeader(rec.blob));
+    return (h0 && h0.meta && h0.meta.createdAt) || null;
+  } catch (e) { return null; }
+}
+/** 现在打开着的是不是这一条的详情页（ctx.route；测试里没有 → 当作是） */
+const onEntry = (ctx, id) => !ctx.route || (ctx.route.name === 'entry' && ctx.route.id === id && !ctx.route.sub);
+/**
+ * 移（或单独成一条）：一次 mutate，提示条上能撤销（撤销不用 ctx.undo，见 core/clipOps.js）。
+ * 这条空了、一起删掉了：换到那条去（替换掉这一页，同「删除」不停在已经删除的这条上）；撤销时还在那条上就换回这条
+ */
+async function applyMove(ctx, { srcId, sha, dstId, deleteSrc }) {
+  const src = ctx.entry(srcId), clip = src && src.audio.find(a => a.sha256 === sha);
+  const fields = !dstId && clip ? splitOffFields(src, clip, { at: Number.isFinite(clip.startedAt) ? null : await headerTime(ctx, sha) }) : null;
+  const here = onEntry(ctx, srcId);
+  let r;
+  try { r = ctx.mutate(s => moveClip(s, { srcId, sha, dstId, fields, deleteSrc, now: Date.now() })); }
+  catch (e) { ctx.toast(t('common.renderError') + ((e && e.message) || String(e)), { ms: 8000 }); return null; }
+  if (!r || !r.ok) { ctx.toast(t(r && r.why === 'dstGone' ? 'move.dstGone' : r && r.why === 'has' ? 'move.has' : 'move.srcGone'), { ms: 6000 }); return null; }
+  const rc = r.receipt, what = shortWhat(ctx, ctx.entry(rc.dstId), src);
+  const went = rc.deletedSrc && here;
+  if (went) ctx.navigate('/e/' + enc(rc.dstId), { replace: true });
+  const msg = rc.created ? t('move.splitDone', { what }) : t(rc.deletedSrc ? 'move.doneDeleted' : 'move.done', { what });
+  ctx.toast(msg + (rc.created && rc.deletedSrc ? '\n' + t('common.deletedOne') : ''), { ms: 10000, action: { label: t('common.undo'), run: () => {
+    let u;
+    try { u = ctx.mutate(s => undoMove(s, rc, Date.now())); } catch (e) { u = null; }
+    if (u && u.ok && went && onEntry(ctx, rc.dstId)) ctx.navigate('/e/' + enc(rc.srcId), { replace: true });
+    ctx.toast(u && u.ok ? t('common.undone') : t('move.undoFail'), { ms: 4000 });
+  } } });
+  return rc;
+}
+
+/**
+ * 「移到另一条梦话…」：面板里先是搜索框（不自动弹键盘），再是同一天、前后几天、最近的（core/clipOps.js 的 moveTargets）。
+ * 已经有这段录音的那条不能选。点一条就移（能撤销，不再确认）；这条移完就空了先问一句
+ */
+export function openMove(ctx, id, sha) {
+  const src = ctx.entry(id), i = src && !src.deleted ? src.audio.findIndex(a => a.sha256 === sha) : -1;
+  if (i < 0) { ctx.toast(t('move.srcGone'), { ms: 6000 }); return null; }
+  const lang = ctx.lang(), sp = () => ctx.state.settings.speakers, sep = daySep(lang);
+  let q = '';
+  const input = h('input.mv-q', { type: 'search', placeholder: t('move.search'), 'aria-label': t('move.search'), autocomplete: 'off', enterkeyhint: 'search',
+    oninput: () => { q = input.value; draw(); } });
+  const list = h('div.mv-list');
+  const s = ctx.sheet(h('div.mv', null, h('label.search.mv-search', null, icon('search'), input), list),
+    { title: t('move.title', { name: clipLabel(src.audio[i], i, fallbackName) }), wide: ctx.layout() !== 'phone', cls: 'mv-sheet' });
+  function row({ entry: e, has }) {
+    const line = firstLine(e, sp()), n = (e.audio || []).length;
+    const secs = (e.audio || []).reduce((x, c) => x + (Number(c.durationSec) || 0), 0);
+    const clips = n ? (secs > 0 ? t('move.clips', { n, dur: fmtDuration(secs) }) : t('move.clipsN', { n })) : null;
+    return h('button.group-row.mv-row', { type: 'button', disabled: has, dataset: { id: e.id }, onclick: () => pick(e.id) },
+      h('span.mv-body', null,
+        h('span.mv-date', null, fmtEntryDate(e, lang, { sep }), e.status === 'inbox' ? h('span.pill.rose.mv-pill', null, t('entry.inbox')) : null),
+        h('span.mv-prev' + (line ? '.kai' : '.ph'), null, line || t('move.noText')),
+        has ? h('span.mv-has', null, t('move.has')) : clips ? h('span.mv-clips', null, clips) : null));
+  }
+  function draw() {
+    const cur = ctx.entry(id) || src, r = moveTargets(ctx.entries(), cur, sha, { q, lang, speakers: sp() });
+    if (r.query) {
+      list.replaceChildren(h('p.group-h.mv-found', null, r.found ? t('move.found', { n: r.found }) : t('move.none')),
+        ...(r.rows.length ? [h('div.group', null, r.rows.map(row))] : []));       // replaceChildren(null) 会写出「null」
+      return;
+    }
+    if (!r.sections.length) { list.replaceChildren(h('p.empty.mv-none', null, t('move.noOthers'))); return; }
+    list.replaceChildren(...r.sections.flatMap(sec => [h('h3.group-h.mv-h', null, t('move.' + sec.key)), h('div.group', null, sec.rows.map(row))]));
+  }
+  async function pick(dstId) {
+    s.close();
+    const cur = ctx.entry(id);
+    let deleteSrc = false;
+    if (cur && !cur.deleted && leavesEmpty(cur, sha)) { const a = await askEmpty(ctx, cur); if (a == null) return; deleteSrc = a; }
+    applyMove(ctx, { srcId: id, sha, dstId, deleteSrc });
+  }
+  draw();
+  return s;
+}
+/** 第一句（原话的第一行，同列表卡片；没有就是草稿的第一行、录音的名字）：「移到…」里每一行下面那一句 */
+function firstLine(e, speakers) {
+  const cut = (x) => ([...x].length > 40 ? [...x].slice(0, 39).join('') + '…' : x);
+  const first = previewLines(e.text, speakers, 1)[0], line = first ? String(first.content || '').replace(/\s+/g, ' ').trim() : '';
+  if (line) return cut((first.who ? speakers[first.who].emoji + ' ' : '') + line);
+  const d = e.draft && String(e.draft.text || '').trim();
+  if (d) return cut(d.split('\n')[0]);
+  const name = (e.audio || []).map(a => clipLabel(a, 0, () => '')).find(Boolean);
+  return name ? '🎙 ' + cut(name) : '';
+}
+/** 「单独成一条」：新建一条待整理的梦话，只放这段录音（时间按这段开始的时刻 / 文件里的录音时间 / 这条的日期）。留在这一页；能撤销 */
+export async function splitOff(ctx, id, sha) {
+  const src = ctx.entry(id);
+  if (!src || src.deleted || !src.audio.some(a => a.sha256 === sha)) { ctx.toast(t('move.srcGone'), { ms: 6000 }); return null; }
+  let deleteSrc = false;
+  if (leavesEmpty(src, sha)) { const a = await askEmpty(ctx, src); if (a == null) return null; deleteSrc = a; }
+  return applyMove(ctx, { srcId: id, sha, dstId: null, deleteSrc });
+}
+
 /** 分享出去的文字：日期行、空一行、原话（原样；条目没有标题） */
 export function shareText(e, lang) {
   return [fmtEntryDate(e, lang), '', e.text].join('\n').trim();
@@ -231,6 +382,7 @@ function weekday(date, lang) {
 // ---------- 页面 ----------
 export function render(main, params, ctx, deps = {}) {
   if (params.sub === 'history') return renderHistory(main, params, ctx);
+  if (params.sub === 'clip') return renderClipEdit(main, params, ctx, deps.clipedit || {});
   const id = params.id;
   const purgeOn = deps.purgeEnabled ?? PURGE_ENABLED, player = deps.player || audioPlayer;
   let players = [], leaving = false, purging = false, share = { key: null, ready: null };
@@ -252,7 +404,7 @@ export function render(main, params, ctx, deps = {}) {
     if (e.deleted) {
       // 已删除（从「最近删除」点进来）：只读地看一眼原话、听一下录音，决定要不要恢复（开关开着时也能在这里永久删除）。
       // 录音只能听（不能改名、转文字）；正在永久删除（等先同步的那一下）时两个按钮都先不能点
-      const by = byLabel(deletionBy(e), sp()), left = leftText(ctx, 'e:' + id, purgeOn), nRm = (e.removedAudio || []).length;
+      const by = byLabel(deletionBy(e), sp()), left = leftText(ctx, 'e:' + id, purgeOn), H = audioHolders(ctx.state), nRm = (e.removedAudio || []).filter(x => !hiddenMove(ctx.state, id, x, H)).length;
       const clips = (e.audio || []).map((c, i) => {
         const p = player({ getBlob: () => ctx.clipBlob(c.sha256, c.mime), durationSec: c.durationSec, key: c.sha256 });
         players.push(p);
@@ -295,7 +447,9 @@ export function render(main, params, ctx, deps = {}) {
       const p = audioPlayer({ getBlob: () => ctx.clipBlob(c.sha256), durationSec: c.durationSec, key: c.sha256 });
       players.push(p);
       const cap = clipCaption(c, i, () => rename(c.sha256));
-      return h('div.e-clip', null, cap, p, clipTranscriber(ctx, e, c));     // 「转成文字（草稿）」
+      const more = h('button.icon-btn.e-clip-more', { type: 'button', 'aria-label': t('clip.moreLabel', { name: clipLabel(c, i, fallbackName) }), title: t('common.more'),
+        onclick: () => clipMenu(ctx, id, c.sha256, (what) => clipAct(what, c.sha256)) }, icon('more'));
+      return h('div.e-clip', null, h('div.e-clip-head', null, cap, more), p, clipTranscriber(ctx, e, c));     // 「转成文字（草稿）」
     });
 
     const nn = sp().nn.name || 'NN';
@@ -342,6 +496,14 @@ export function render(main, params, ctx, deps = {}) {
     p.classList.remove('flash'); void p.offsetWidth; p.classList.add('flash');
     const btn = p.querySelector('button');
     if (btn) btn.focus({ preventScroll: true });
+  }
+
+  // ---------- 录音的 ⋯ ----------
+  function clipAct(what, sha) {
+    if (what === 'edit') ctx.navigate('/e/' + enc(id) + '/clip/' + sha);
+    else if (what === 'move') openMove(ctx, id, sha);
+    else if (what === 'split') splitOff(ctx, id, sha);
+    else if (what === 'rename') rename(sha);
   }
 
   // ---------- 录音改名 ----------

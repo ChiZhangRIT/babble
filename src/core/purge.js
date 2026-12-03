@@ -1,7 +1,8 @@
 // 永久删除（本机这边）：「最近删除」里的永久删除、30 天后自动永久删除、没有条目在用的录音，以及收到墓碑（别的设备永久删除的）以后清掉本机的残留。
 // 数据怎么记（墓碑、gone 记号、removedAudio）和合并规则在 store.js；仓库里的文件由 sync.js 删。这里只管：
 //   1. 永久删除 = 一次 mutate（cause 'purge'）：条目换成墓碑、移除的录音换成 gone 记号。按用户看到的那一版删（条目的 updatedAt、录音的 removedAt），
-//      期间变了（别的设备恢复、改过）就不删，报 changed。
+//      期间变了（别的设备恢复、改过）就不删，报 changed。移到这段那里去的、看不见的移动记录（store.js hiddenMove）跟着一起永久删除（movedUpstream）；
+//      永久删除一条时，它里面看不见的移动记录不留记号（那段录音在别的条目里用着，见 lean）。
 //   2. sweep：清掉本机的残留——录音（babble-audio，连同没收尾的录音分片）、床头模式的片段（babble-night）、修改记录、磁盘上的旧文字、
 //      云端历史的缓存、转文字的记号。录音只删「确实没了」的：开着同步时要云端已经确认（confirmedGone），没开同步时要墓碑已经存进本机（saveOk）；
 //      IndexedDB 事务里同步地再查一次；一小时内碰过的录音（导入、留下还没做完）、编辑页草稿里刚加的录音不删，用户刚点了永久删除的除外。
@@ -11,6 +12,7 @@
 //      还留着的（等这几天、等一小时）到时候自己再清理一次（定时器；重新打开 App 后第一次确认云端时也会整个清理一遍）。
 //      草稿本身从不删（编辑页、录音页、启动时的 applyRecovery 各自处理）。
 //   3. 30 天：每台设备从自己第一次看到它在「最近删除」里算起（babble.trash，只在本机），也不早于同步的设置 trashSince（开放永久删除的时刻）。
+//      看不见的移动记录不在 trashKeys 里，不算；冒出来（那边把它弄丢了）以后才开始算。
 //      显示的日期 shownAt 用同步的时间算，不会晚于任何一台设备真的删的时候。
 //      第一阶段从来不写 babble.trash、trashSince：开放以后每台设备第一次打开新版时，已经在「最近删除」里的每一项从这一刻起才开始算，
 //      至少再等满 30 天。trashSince 是开放以后第一次同步成功的那台设备写下的时刻（没开同步的设备：开放以后第一次打开），只会让它更晚。
@@ -21,7 +23,7 @@
 // 这里的永久删除也什么都不做（这台设备不产生墓碑）、不自动永久删除、不记 babble.trash、不写 trashSince；别的设备来的墓碑照样合并、
 // 照样清理本机（sweep 不受开关影响），移除的录音照样能放回去。测试传 enabled: false（页面传 purgeEnabled: false）测关着的那部分。
 // 依赖都由调用方传进来（app.js），Node 里能测；import 时什么都不做。
-import { goneShas, claimShas, stubShas, purgedRecord, purgeRemovedRecord, restoreRemovedRecord, orphanTombstone, trashKeys, isTombstone, setSetting, PURGE_MS, TOUCH_MS } from './store.js';
+import { goneShas, claimShas, stubShas, purgedRecord, purgeRemovedRecord, restoreRemovedRecord, orphanTombstone, trashKeys, isTombstone, setSetting, movedUpstream, hiddenMove, audioHolders, PURGE_MS, TOUCH_MS } from './store.js';
 import { EDIT_PREFIX } from './drafts.js';
 import { FEATURES } from './sync.js';
 import { debounce, isObj, str } from './util.js';
@@ -279,13 +281,13 @@ export function createPurger(o) {
     if (!enabled) return { ...none(), skipped: true };
     const res = none();
     if (!entries.length && !clips.length) return res;
-    const touched = new Set(), t = now();
+    const touched = new Set(), t = now(), gonePairs = [];
     mutate(s => {
       const E = s.data.entries;
       for (const { id, at } of entries) {
         const cur = E[id];
         if (isTombstone(cur)) { res.done.push(id); continue; }
-        const r = cur ? purgedRecord(cur, at, t) : null;
+        const r = cur ? purgedRecord(lean(s, cur), at, t) : null;
         if (!r) { res.changed.push(id); continue; }
         for (const sha of shasOf(cur)) touched.add(sha);
         E[id] = r; res.done.push(id);
@@ -298,11 +300,36 @@ export function createPurger(o) {
         const ok = list.filter(same);
         const r = ok.length ? purgeRemovedRecord(cur, ok.map(c => ({ sha256: c.sha256, removedAt: c.removedAt })), t) : null;
         for (const c of list) (r && ok.includes(c) ? res.done : res.changed).push({ id, sha256: c.sha256 });
-        if (r) { E[id] = r; for (const c of ok) touched.add(c.sha256); }
+        if (r) { E[id] = r; for (const c of ok) { touched.add(c.sha256); gonePairs.push({ id, sha256: c.sha256 }); } }
       }
+      for (const sha of purgeUpstream(s, gonePairs, t)) touched.add(sha);
     }, { cause: 'purge' });
     after(touched);
     return res;
+  }
+  /**
+   * 要永久删除的这一条，去掉里面看不见的移动记录（移走了、别的条目还在用的；updatedAt 不变）：墓碑不给它们留记号。
+   * 不然那边以后被还没同步的设备弄丢了这段（整条较新的那份不认识它），它就有记号、没人用，各台设备和仓库里都删掉；
+   * 不留记号的话它至少还是「没有梦话在用的录音」，找得到
+   */
+  function lean(s, e) {
+    const list = e.removedAudio || [];
+    if (!list.some(r => r && r.movedTo)) return e;
+    const H = audioHolders(s), keep = list.filter(r => !hiddenMove(s, e.id, r, H));
+    return keep.length === list.length ? e : { ...e, removedAudio: keep };
+  }
+  /**
+   * 永久删除了这几段「移除的录音」（[{ id, sha256 }]，在 mutate 里）以后：移到它们那里去的移动记录（看不见的，store.js movedUpstream）一起永久删除，
+   * 不然它们这时冒出来（那边已经没有这段了），录音也删不掉。→ 跟着删了的 sha
+   */
+  function purgeUpstream(s, pairs, t) {
+    const E = s.data.entries, by = new Map(), out = [];
+    for (const u of movedUpstream(s, pairs)) { if (!by.has(u.id)) by.set(u.id, []); by.get(u.id).push(u); }
+    for (const [id, list] of by) {
+      const cur = E[id], r = cur && !cur.purged && !cur.deleted ? purgeRemovedRecord(cur, list, t) : null;
+      if (r) { E[id] = r; out.push(...list.map(u => u.sha256)); }
+    }
+    return out;
   }
   /** 用户刚删的这几段已经算没了：马上清本机（own 不等一小时）。没开同步又存不进本机时不删（下次重试） */
   function after(touched) {
@@ -404,14 +431,15 @@ export function createPurger(o) {
     if (!due.length) return { n: 0 };
     let n = 0;
     mutate(s => {
-      const E = s.data.entries;
+      const E = s.data.entries, pairs = [];
       for (const v of due) {
         const cur = E[v.id];
         if (!cur || cur.purged) continue;
-        const r = v.kind === 'entry' ? purgedRecord(cur, cur.updatedAt, t)
+        const r = v.kind === 'entry' ? purgedRecord(lean(s, cur), cur.updatedAt, t)
           : !cur.deleted ? purgeRemovedRecord(cur, [{ sha256: v.sha, removedAt: v.since }], t) : null;
-        if (r) { E[v.id] = r; n++; }
+        if (r) { E[v.id] = r; n++; if (v.kind === 'clip') pairs.push({ id: v.id, sha256: v.sha }); }
       }
+      purgeUpstream(s, pairs, t);
     }, { cause: 'purge' });
     if (n) sweep();
     return { n };

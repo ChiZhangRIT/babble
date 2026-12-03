@@ -77,7 +77,7 @@ test('碎片化 MP4（mvex + moof，时长 0）→ durationSec null；有 mehd �
   const withMehd = cat(ftyp('iso5'), box('moov', mvhd0(0, 1000, 0), box('mvex', full('mehd', 0, u32(3200)))));
   assert.equal(readMp4Meta(buf(withMehd)).durationSec, 3.2);
   const onlyMoof = cat(ftyp('iso5'), box('moof', full('mfhd', 0, u32(1))), mdat(8));   // 没有 moov 的一片
-  assert.deepEqual(readMp4Meta(buf(onlyMoof)), { createdAt: null, durationSec: null, brand: 'iso5', fragmented: true, createdFrom: null });
+  assert.deepEqual(readMp4Meta(buf(onlyMoof)), { createdAt: null, durationSec: null, brand: 'iso5', fragmented: true, createdFrom: null, sampleRate: null, channels: null });
 });
 
 test('元数据日期：udta/meta/ilst ©day（FullBox meta）、QuickTime keys、udta/©day；只认带时区的', () => {
@@ -123,7 +123,7 @@ test('moov 在 mdat 后面、64 位长度的 mdat、TypedArray 视图、截断�
 });
 
 test('乱七八糟的输入不抛错，全是 null', () => {
-  const nulls = { createdAt: null, durationSec: null, brand: null, fragmented: false, createdFrom: null };
+  const nulls = { createdAt: null, durationSec: null, brand: null, fragmented: false, createdFrom: null, sampleRate: null, channels: null };
   for (const input of [null, undefined, 'abc', 42, {}, new ArrayBuffer(0), new ArrayBuffer(7), enc.encode('RIFF\u0000\u0000\u0000\u0000WAVEfmt ').buffer,
     u32(0xffffffff).buffer, cat(u32(1), enc.encode('ftyp'), u32(0xffffffff), u32(0xffffffff)).buffer, cat(u32(4), enc.encode('ftyp')).buffer]) {
     assert.deepEqual(readMp4Meta(input), nulls, String(input));
@@ -203,4 +203,25 @@ test('大文件元数据盒子声明过大或长度损坏：不分配声明的�
   const r = await readAudioHeader(blob);
   assert.equal(r.aac, false); assert.equal(r.meta.durationSec, null);
   assert.ok(reads < 10);
+});
+
+// ---------- 采样率、声道数（剪辑录音时决定按多少采样率解码、估内存，core/clipEdit.js） ----------
+test('采样率、声道数：音轨 stsd 第一项（mp4a）里写的；没有 stsd 用 mdhd 的 timescale；视频轨不算；App 自己拼的 m4a（muxM4a）也读得出', async () => {
+  const { muxM4a, makeAsc } = await import('../src/core/m4a.js');
+  const frames = Array.from({ length: 30 }, () => new Uint8Array(20));
+  for (const [sr, ch] of [[24000, 1], [16000, 1], [44100, 2]]) {
+    const m = readMp4Meta(muxM4a({ asc: makeAsc(sr, ch), frames, samples: 20000, priming: 2112, sampleRate: sr, channels: ch }));
+    assert.deepEqual([m.sampleRate, m.channels], [sr, ch], `${sr}/${ch}`);
+  }
+  // 自己拼的：AudioSampleEntry（6 保留 + 2 dref + 2 版本 + 6 + 声道 + 位数 + 4 + 采样率 16.16）
+  const entry = (type, ch, rate, version = 0) => box(type, new Uint8Array(6), u16(1), u16(version), new Uint8Array(6), u16(ch), u16(16), new Uint8Array(4), u32(rate * 65536 >>> 0));
+  const sndTrak = (mdhd, e) => box('trak', box('mdia', mdhd, hdlr('soun'), box('minf', box('stbl', full('stsd', 0, u32(1), e)))));
+  let m = readMp4Meta(cat(ftyp(), box('moov', mvhd0(0, 1000, 5000), sndTrak(mdhd0(0, 48000, 240000), entry('mp4a', 2, 48000)))));
+  assert.deepEqual([m.sampleRate, m.channels], [48000, 2]);
+  m = readMp4Meta(cat(ftyp(), box('moov', mvhd0(0, 1000, 5000), sndTrak(mdhd0(0, 32000, 160000), entry('mp4a', 1, 0, 2)))));
+  assert.deepEqual([m.sampleRate, m.channels], [32000, 1], 'QuickTime v2 的写法：采样率用 mdhd 的 timescale');
+  m = readMp4Meta(cat(ftyp(), box('moov', mvhd0(0, 1000, 5000), trak(mdhd0(0, 22050, 110250)))));
+  assert.deepEqual([m.sampleRate, m.channels], [22050, null], '没有 stsd：只知道采样率');
+  m = readMp4Meta(cat(ftyp(), box('moov', mvhd0(0, 600, 3000), trak(mdhd0(0, 600, 3000), 'vide'))));
+  assert.deepEqual([m.sampleRate, m.channels], [null, null], '只有视频轨');
 });

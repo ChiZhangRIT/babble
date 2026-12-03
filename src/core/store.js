@@ -6,6 +6,9 @@
 // updatedAt = 两边较大的 + 1（旧版 app 只比时间，直接采用，不会来回推）。
 // 设置按键合并，各键有自己的修改时间（settingsAt）。不认识的字段、集合原样保留，旧版 app 同步时不会弄丢新版的数据。
 // 别的集合（比如 data.devices：用上新版的设备报到，见 purge.js）整条取 updatedAt 新的；报到记录的 updatedAt 就是最后一次报到的时刻。
+// 剪辑、移动录音（core/clipOps.js）在「移除的录音」的记录上多两个可选的记号：editedInto（剪辑前的原录音：剪成了哪几段）、
+// movedTo（移到了哪一条）；剪好的新录音自己带着 editedFrom（合并时还没收到这次剪辑的那份较新，也不会把它弄丢，见 mergeLive）。移走的那条记录只要那边还用着这段录音、或者那边的「移除的录音」里有它，就不在「最近删除」里
+// 列出来、不算 30 天（hiddenMove），那边永久删除时跟着一起永久删除（movedUpstream）；放回 audio 时两个记号都去掉。
 import { isObj, str, own, safeKey } from './util.js';
 import { isTime, today } from './dates.js';
 
@@ -57,11 +60,11 @@ const audioItem = a => {
   if ('srcSha256' in x) { if (typeof x.srcSha256 === 'string' && SHA.test(x.srcSha256)) x.srcSha256 = x.srcSha256.toLowerCase(); else delete x.srcSha256; }
   return x;
 };
-/** 条目里的录音：坏的、重复的去掉。restoredAt（从「移除的录音」放回来的时刻）只留有效的；removedAt 不属于这里 */
+/** 条目里的录音：坏的、重复的去掉。restoredAt（从「移除的录音」放回来的时刻）只留有效的；removedAt 和移除记录上的记号（movedTo、editedInto）不属于这里 */
 function normAudio(list) {
   const seen = new Set();
   return arr(list).filter(validItem).map(a => {
-    const { removedAt, ...x } = audioItem(a);
+    const { removedAt, movedTo, editedInto, ...x } = audioItem(a);
     if (x.restoredAt !== undefined) { const t = Number(x.restoredAt); if (Number.isFinite(t) && t > 0) x.restoredAt = t; else delete x.restoredAt; }
     return x;
   }).filter(a => !seen.has(a.sha256) && seen.add(a.sha256));
@@ -236,7 +239,10 @@ const inert = t => t.gone.map(g => (g.from >= t.purgedFrom ? { ...g, from: -1 } 
 /**
  * 两份都没永久删除：文字整条取较新的（W），录音按 sha 一段一段比时间（audio / removedAudio 各用自己的时间，被记号盖住的不算；
  * 一样新时 W 的优先，再是 audio 优先）。只在较旧那份的 audio 里、哪儿都没有记录（没移除过、没记号）的录音照旧整条取新的：
- * 旧版 app 移除的、旧备份里的不会加回来
+ * 旧版 app 移除的、旧备份里的不会加回来。剪辑出来的新录音（自己带着 editedFrom：从哪几段剪的）除外：
+ * 较新的那份是还没收到这次剪辑的设备改的（比如同一分钟里另一台手机改了原话），不认识它不等于移除了它（这个 app 移除录音都会记下来）——
+ * 照样留在 audio 里，放在剪辑前那段原来的位置（不然它哪条都不在：不同步、不进备份）。较新的那份是整条丢掉的（discarded：撤销「单独成一条」，
+ * 录音是故意不记就拿掉的）时照旧
  */
 function mergeLive(A, B) {
   const W = pick(A, B), O = W === A ? B : A, G = normGone(A.gone, B.gone);
@@ -251,10 +257,21 @@ function mergeLive(A, B) {
     for (const it of X.removedAudio || []) offer(it, 'removed', it.removedAt, inW);
   }
   const known = new Set([...W.audio, ...(W.removedAudio || [])].map(a => a.sha256));
-  for (const [sha, c] of best) if (!c.inW && c.state === 'audio' && !known.has(sha) && !G.has(sha)) best.delete(sha);
-  const inW = new Set(W.audio.map(a => a.sha256));
-  const audio = [...W.audio.filter(x => best.get(x.sha256)?.state === 'audio').map(x => best.get(x.sha256).item),
-    ...[...best.values()].filter(c => c.state === 'audio' && !inW.has(c.item.sha256)).sort((p, q) => p.t - q.t || bySha(p.item, q.item)).map(c => c.item)];
+  const into = new Map();                                           // 剪辑前那段 → [{ sha, at }]：W 不认识、留下来的剪辑结果
+  for (const [sha, c] of best) {
+    if (c.inW || c.state !== 'audio' || known.has(sha) || G.has(sha)) continue;
+    const f = W.discarded ? null : arr(c.item.editedFrom).find(x => isObj(x) && typeof x.sha256 === 'string' && SHA.test(x.sha256));
+    if (!f) { best.delete(sha); continue; }
+    const src = f.sha256.toLowerCase();
+    into.set(src, [...(into.get(src) || []), { sha, at: fin(f.from) }]);
+  }
+  const audio = [], placed = new Set();
+  const put = (sha) => { const c = best.get(sha); if (c && c.state === 'audio' && !placed.has(sha)) { placed.add(sha); audio.push(c.item); } };
+  for (const x of W.audio) {
+    put(x.sha256);
+    for (const y of (into.get(x.sha256) || []).sort((p, q) => p.at - q.at || cmp(p.sha, q.sha))) put(y.sha);    // 接在剪辑前那段的位置（按剪的先后）
+  }
+  audio.push(...[...best.values()].filter(c => c.state === 'audio' && !placed.has(c.item.sha256)).sort((p, q) => p.t - q.t || bySha(p.item, q.item)).map(c => c.item));
   const removedAudio = [...best.values()].filter(c => c.state === 'removed').map(c => c.item);
   return normalizeEntry({ ...W, audio, removedAudio, gone: [...G.values()] }, W.id);
 }
@@ -361,7 +378,7 @@ export function restoreRemovedRecord(rec, sha, now = Date.now()) {
   const it = isObj(rec) && !rec.purged ? arr(rec.removedAudio).find(a => validItem(a) && lowSha(a) === s) : null;
   if (!it) return null;
   const t = Math.max(stampAt(rec, now), fin(it.removedAt) + 1);
-  const { removedAt, ...item } = it;
+  const { removedAt, movedTo, editedInto, ...item } = it;
   return normalizeEntry({ ...rec, updatedAt: t, audio: [...arr(rec.audio), { ...item, restoredAt: t }], removedAudio: arr(rec.removedAudio).filter(a => a !== it) }, rec.id);
 }
 /** 没有条目在用的录音 [{ sha256, mime }] → 一个孤儿墓碑（o_…，purgedFrom 0，记号的 from 0）；之后和别的永久删除一样传开。没有 → null */
@@ -446,7 +463,7 @@ export function restoreAudio(cur, items, { gone = new Set(), have = new Set(), n
     if (dead(G, s, stateTime(it)) || gone.has(s)) { purged++; continue; }
     const r = removedAudio.find(a => validItem(a) && lowSha(a) === s);
     if (r) {
-      const { removedAt, ...item } = r;
+      const { removedAt, movedTo, editedInto, ...item } = r;
       audio.push({ ...item, restoredAt: Math.max(now, fin(removedAt) + 1) });
       removedAudio = removedAudio.filter(a => a !== r);
       back++;
@@ -499,23 +516,85 @@ export function referencedClips(state, { includeDeleted = false, includeRemoved 
   }
   return m;
 }
-/** 「移除的录音」（没删除、没永久删除的条目里的；删除了的条目里的跟着条目走）：[{ entryId, item, at: 条目的 updatedAt }]，移除得晚的在前 */
+/** 没删除、没永久删除的条目在 audio 里用着的录音：sha → Set(条目 id) */
+export function audioHolders(state) {
+  const out = new Map();
+  for (const e of entriesOf(state)) {
+    if (e.deleted || e.purged) continue;
+    for (const a of arr(e.audio)) if (validItem(a)) { const s = lowSha(a); if (!out.has(s)) out.set(s, new Set()); out.get(s).add(e.id); }
+  }
+  return out;
+}
+/**
+ * 移到别的条目去的那段（「移除的录音」里带 movedTo 的记录）：这些时候不在「最近删除」里列出来、不算数，也不在 trashKeys 里（不开始算 30 天、不会自动永久删除；
+ * claimShas 照样算它）：
+ *   别的没删除的条目还在 audio 里用这段录音；或者
+ *   移去的那条没删除、自己的「移除的录音」里有这段（在那边移除了、剪辑了、又移走了）：那边的记录代表它（一路顺着 movedTo 往下也一样，绕回来的不算）。
+ * 那边一点痕迹都没有了（还没同步的设备改了那条，把它弄丢了）、那条删除了 → 列出来，能放回这一条；30 天从这台设备第一次看到它算起。
+ * 那边把它永久删除的时候，这条记录跟着一起永久删除（movedUpstream）。holders 可以先算好（audioHolders）
+ */
+export function hiddenMove(state, entryId, item, holders = null) {
+  if (!isObj(item) || !item.movedTo || !validItem(item)) return false;
+  const s = lowSha(item), ids = (holders || audioHolders(state)).get(s);
+  if (ids && [...ids].some(id => id !== entryId)) return true;
+  const E = (state && isObj(state.data) && isObj(state.data.entries) && state.data.entries) || {}, seen = new Set([entryId]);
+  let to = item.movedTo, first = true;
+  for (;;) {
+    if (typeof to !== 'string' || seen.has(to)) return false;      // 绕回来了（几台设备同时移来移去才会有）：都列出来
+    seen.add(to);
+    const T = own(E, to), r = isObj(T) && !T.deleted && !T.purged ? arr(T.removedAudio).find(x => validItem(x) && lowSha(x) === s) : null;
+    if (!r) return !first;                                         // 第一站就没有了：列出来；更往下没有了：上一站的记录列出来，这条不列
+    if (!r.movedTo) return true;
+    to = r.movedTo; first = false;
+  }
+}
+/**
+ * 永久删除这几段「移除的录音」（pairs = [{ id, sha256 }]，没删除的条目里的）时一起永久删除的：移到它们那里去的移动记录
+ * （别的没删除的条目里 movedTo 是那一条、同一段录音的，再往上一站站找）。它们因为那边的记录看不见（hiddenMove），
+ * 不一起删的话那边删了以后会冒出来、录音也删不掉。→ [{ id, sha256, removedAt }]（不含 pairs 自己）
+ */
+export function movedUpstream(state, pairs) {
+  const idx = new Map();                                           // 'sha|movedTo' → [{ id, rec }]
+  for (const e of entriesOf(state)) {
+    if (e.deleted || e.purged) continue;
+    for (const r of arr(e.removedAudio)) {
+      if (!validItem(r) || typeof r.movedTo !== 'string' || !r.movedTo) continue;
+      const k = lowSha(r) + '|' + r.movedTo;
+      if (!idx.has(k)) idx.set(k, []);
+      idx.get(k).push({ id: e.id, rec: r });
+    }
+  }
+  const out = [], queue = arr(pairs).filter(p => isObj(p) && typeof p.id === 'string' && validItem(p)).map(p => ({ id: p.id, sha256: lowSha(p) }));
+  const seen = new Set(queue.map(p => p.id + '|' + p.sha256));
+  while (queue.length) {
+    const p = queue.shift();
+    for (const u of idx.get(p.sha256 + '|' + p.id) || []) {
+      const k = u.id + '|' + p.sha256;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ id: u.id, sha256: p.sha256, removedAt: Number(u.rec.removedAt) });
+      queue.push({ id: u.id, sha256: p.sha256 });
+    }
+  }
+  return out;
+}
+/** 「移除的录音」（没删除、没永久删除的条目里的；删除了的条目里的跟着条目走；移走了、看不见的不算）：[{ entryId, item, at: 条目的 updatedAt }]，移除得晚的在前 */
 export function removedClips(state) {
-  const out = [];
-  for (const e of entriesOf(state)) if (!e.deleted && !e.purged) for (const item of arr(e.removedAudio)) if (validItem(item)) out.push({ entryId: e.id, item, at: e.updatedAt });
+  const out = [], H = audioHolders(state);
+  for (const e of entriesOf(state)) if (!e.deleted && !e.purged) for (const item of arr(e.removedAudio)) if (validItem(item) && !hiddenMove(state, e.id, item, H)) out.push({ entryId: e.id, item, at: e.updatedAt });
   return out.sort((a, b) => fin(b.item.removedAt) - fin(a.item.removedAt) || cmp(a.entryId, b.entryId) || bySha(a.item, b.item));
 }
 /**
  * 「最近删除」里的每一项（30 天怎么算见 purge.js）：键 → { kind, id, sha?, since }（since 是同步来的时间，只用来显示）
  *   'e:'+id          删除了（没永久删除）的条目，since = deletedAt
- *   'c:'+id+':'+sha  没删除的条目里移除的录音，since = removedAt（删除了的条目里的跟着条目走，恢复以后重新算）
+ *   'c:'+id+':'+sha  没删除的条目里移除的录音，since = removedAt（删除了的条目里的跟着条目走，恢复以后重新算；看不见的移动记录不算，见 hiddenMove）
  */
 export function trashKeys(state) {
-  const out = new Map();
+  const out = new Map(), H = audioHolders(state);
   for (const e of entriesOf(state)) {
     if (e.purged) continue;
     if (e.deleted) out.set('e:' + e.id, { kind: 'entry', id: e.id, since: fin(e.deletedAt) || fin(e.updatedAt) });
-    else for (const it of arr(e.removedAudio)) if (validItem(it)) out.set('c:' + e.id + ':' + lowSha(it), { kind: 'clip', id: e.id, sha: lowSha(it), since: fin(it.removedAt) });
+    else for (const it of arr(e.removedAudio)) if (validItem(it) && !hiddenMove(state, e.id, it, H)) out.set('c:' + e.id + ':' + lowSha(it), { kind: 'clip', id: e.id, sha: lowSha(it), since: fin(it.removedAt) });
   }
   return out;
 }

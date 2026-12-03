@@ -3,6 +3,8 @@
 //         元数据里带时区的日期（udta/meta/ilst ©day、QuickTime keys 的 com.apple.quicktime.creationdate、udta/©day）
 //   时长：mvhd duration / timescale → 不是碎片化的再看 mdhd（先看音轨）。碎片化 MP4（moov 里有 mvex、或有 moof，
 //         比如 Safari 边录边切片的文件）duration 是 0：有 mehd 就用它，否则 null（播放器会从 <audio> 读真实时长）。
+//   采样率、声道数：音轨（hdlr soun；没标的话第一条轨）stsd 第一项（AudioSampleEntry：mp4a 等）里写的；采样率读不出（0、QuickTime v2 的写法）就用 mdhd 的 timescale
+//         （剪辑录音时决定按多少采样率解码、估内存，见 clipEdit.js）。
 // mp4AudioCodec(buf)：音轨是什么编码（导入时已经是 AAC 的 m4a 原样存，别的转成 m4a，见 importM4a.js）。
 
 const MAC_EPOCH = 2082844800;                       // 1904-01-01 到 1970-01-01 的秒数
@@ -41,10 +43,10 @@ export async function readAudioHeader(blob) {
 /**
  * @param {ArrayBuffer|ArrayBufferView} buf  整个文件（moov 在文件末尾也能读到）
  * @returns {{ createdAt: Date|null, durationSec: number|null, brand: string|null, fragmented: boolean,
- *            createdFrom: 'mvhd'|'mdhd'|'meta'|null }}
+ *            createdFrom: 'mvhd'|'mdhd'|'meta'|null, sampleRate: number|null, channels: number|null }}
  */
 export function readMp4Meta(buf) {
-  const out = { createdAt: null, durationSec: null, brand: null, fragmented: false, createdFrom: null };
+  const out = { createdAt: null, durationSec: null, brand: null, fragmented: false, createdFrom: null, sampleRate: null, channels: null };
   try {
     const dv = viewOf(buf);
     if (!dv || dv.byteLength < 8) return out;
@@ -74,6 +76,14 @@ export function readMp4Meta(buf) {
       if (t) dur = seconds(t.times);
     }
     out.durationSec = dur;
+
+    // 采样率、声道数（音轨的 stsd）
+    const snd = tracks.find(x => x.handler === 'soun') || tracks[0];
+    if (snd && (snd.handler === 'soun' || !snd.handler)) {
+      const rate = snd.sound && snd.sound.rate > 0 ? snd.sound.rate : snd.times && snd.times.timescale > 0 ? snd.times.timescale : null;
+      out.sampleRate = rate;
+      out.channels = snd.sound && snd.sound.channels > 0 ? snd.sound.channels : null;
+    }
 
     // 录音时间
     let at = macDate(mv), from = at ? 'mvhd' : null;
@@ -210,8 +220,20 @@ function readTrack(dv, trak) {
   const mdia = boxes(dv, trak.body, trak.end).find(b => b.type === 'mdia');
   if (!mdia) return null;
   const kids = boxes(dv, mdia.body, mdia.end);
-  const mdhd = kids.find(b => b.type === 'mdhd'), hdlr = kids.find(b => b.type === 'hdlr');
-  return { times: mdhd ? readTimes(dv, mdhd) : null, handler: hdlr && hdlr.body + 12 <= hdlr.end ? fourcc(dv, hdlr.body + 8) : null };
+  const mdhd = kids.find(b => b.type === 'mdhd'), hdlr = kids.find(b => b.type === 'hdlr'), minf = kids.find(b => b.type === 'minf');
+  const handler = hdlr && hdlr.body + 12 <= hdlr.end ? fourcc(dv, hdlr.body + 8) : null;
+  return { times: mdhd ? readTimes(dv, mdhd) : null, handler, sound: handler === 'soun' || !handler ? soundEntry(dv, minf) : null };
+}
+/** 音轨 stsd 的第一项（AudioSampleEntry：6 个保留字节、2 字节 data_reference_index、2 字节版本、6 字节，然后声道数、样本位数、4 字节，采样率 16.16）
+ *  → { channels, rate }（QuickTime v2 的写法采样率不在这里：rate 0，调用方用 mdhd 的 timescale）| null */
+function soundEntry(dv, minf) {
+  const stbl = minf && boxes(dv, minf.body, minf.end).find(b => b.type === 'stbl');
+  const stsd = stbl && boxes(dv, stbl.body, stbl.end).find(b => b.type === 'stsd');
+  if (!stsd || stsd.body + 16 > stsd.end) return null;
+  const e = boxes(dv, stsd.body + 8, stsd.end)[0];
+  if (!e || e.body + 28 > e.end) return null;
+  const version = dv.getUint16(e.body + 8);
+  return { channels: dv.getUint16(e.body + 16), rate: version === 2 ? 0 : dv.getUint32(e.body + 24) >>> 16 };
 }
 function seconds(t) {
   if (!t || !(t.timescale > 0) || !(t.duration > 0)) return null;

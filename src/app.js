@@ -5,10 +5,10 @@
 // export function render(main, params, ctx) → 清理函数 | { cleanup?(), onChange?(info) } | undefined
 //   main    空的容器（<section class="pane view view-<name>">），页面自己画顶栏和内容。第一个子元素一定是从最上面开始的吸顶栏：
 //           顶层页面（列表、日历、设置）是 ui/dom.js 的 topBar（没有按钮也要有），推入的页面是 header.navbar（iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar；录音页是全屏近黑的，没有：「边录边写」那一屏自己固定在最上面、底色不透明，别的几种样子还没定，见 README）
-//   params  { name, path, id, sub, query, pane, selected, hash }
+//   params  { name, path, id, sub, clip, query, pane, selected, hash }
 //           name: 'list' | 'calendar' | 'entry' | 'editor' | 'deleted' | 'record' | 'night' | 'import' | 'settings' | 'diag'
 //           #/ → list；#/cal、#/cal/YYYY-MM、#/cal/YYYY-MM-DD → calendar（sub 是后面那段或 null）
-//           #/e/<id> → entry（id）；#/e/<id>/history → entry（sub 'history'，修改记录）
+//           #/e/<id> → entry（id）；#/e/<id>/history → entry（sub 'history'，修改记录）；#/e/<id>/clip/<sha> → entry（sub 'clip'，clip：那段录音的 sha，剪辑录音）
 //           #/new → editor（sub 'new'，id null）；#/edit/<id> → editor（sub 'edit'）
 //           #/rec、#/rec?attach=<id> → record（query.attach）；#/rec?bed=1 → record（query.bed：床头模式，record.js 交给 views/bedside.js）
 //           #/night → night（id null：最新一晚）；#/night/<YYYY-MM-DD> → night（id，那一晚）；#/import → import（sub 'audio'）；#/import/notes → import（sub 'notes'）
@@ -34,7 +34,7 @@
 //   ctx.put(entry, { undoLabel })  新建或整条替换，返回存好的条目（那条已经永久删除 → null，什么都不写）
 //   ctx.update(id, patch, { undoLabel })  改几个字段，返回存好的条目（没有这条、已经永久删除 → null）
 //   ctx.goneShas()             Set：永久删除了、也没有别的条目在用的录音 sha（store.js goneShas）；缓存到下次数据变化
-//   ctx.removedClips()         「移除的录音」[{ entryId, item, at }]，新移除的在前（store.js removedClips；没删除的条目里的）
+//   ctx.removedClips()         「移除的录音」[{ entryId, item, at }]，新移除的在前（store.js removedClips；没删除的条目里的；移到别的条目去、看不见的不算）
 //   ctx.newEntry(fields)       makeEntry：补齐默认值的新条目（还没存，要 ctx.put）
 //   ctx.remove(id)             软删除 + 10 秒「撤销」提示，返回删除前的条目
 //   ctx.restore(id)            从「最近删除」恢复
@@ -173,7 +173,8 @@ function parseRoute(hash) {
   let r;
   if (!a) r = { name: 'list' };
   else if (a === 'cal') r = { name: 'calendar', sub: b || null };
-  else if (a === 'e' && b) r = { name: 'entry', id: b, sub: path[2] === 'history' ? 'history' : null };
+  else if (a === 'e' && b) r = path[2] === 'clip' && path[3] ? { name: 'entry', id: b, sub: 'clip', clip: path[3].toLowerCase() }
+    : { name: 'entry', id: b, sub: path[2] === 'history' ? 'history' : null };
   else if (a === 'edit' && b) r = { name: 'editor', id: b, sub: 'edit' };
   else if (a === 'new') r = { name: 'editor', sub: 'new' };
   else if (a === 'rec') r = { name: 'record' };
@@ -609,7 +610,7 @@ function bootPurge() {
 let noteWait = 0;
 function policyNote() {
   if (!purger.enabled || L().purgeNoticeAt || state.storageIssue()) return;
-  const ids = new Set(deleted.deletedEntries(S()).map(e => e.id));     // 录音页丢掉的空条目「最近删除」里不列
+  const ids = new Set(deleted.deletedEntries(S()).map(e => e.id));     // 录音页丢掉的空条目「最近删除」里不列（移到别的条目去、看不见的录音 trashKeys 里本来就没有）
   const keys = [...trashKeys(S())].filter(([k, v]) => v.kind !== 'entry' || ids.has(v.id)).map(([k]) => k);
   if (!keys.length) { state.setLocal({ purgeNoticeAt: Date.now() }); return; }
   const at = keys.map(k => purger.trashInfo(k).shownAt).filter(x => x > 0);
@@ -831,11 +832,11 @@ function refresh() {
   render();
 }
 
-// 第一次在这台设备上改梦话：问一次是谁在用（修改记录里显示）。录音页、编辑页（「录一段」接上录音时正在打字）不打扰，
+// 第一次在这台设备上改梦话：问一次是谁在用（修改记录里显示）。录音页、编辑页（「录一段」接上录音时正在打字）、剪辑录音（正在拖把手）不打扰，
 // 有面板开着也等一等，离开后再问
 function askWhoSoon() {
   if (!shouldAskWho(L())) { askWhoPending = false; return; }
-  const busy = () => route().name === 'record' || route().name === 'editor' || !!document.querySelector('dialog[open]');
+  const busy = () => route().name === 'record' || route().name === 'editor' || (route().name === 'entry' && route().sub === 'clip') || !!document.querySelector('dialog[open]');
   if (busy()) { askWhoPending = true; return; }
   askWhoPending = false;
   setTimeout(() => { if (!shouldAskWho(L())) return; if (busy()) askWhoPending = true; else askWho(ctx); }, 900);
