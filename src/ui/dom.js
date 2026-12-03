@@ -269,13 +269,36 @@ export function sheet(content, { title = '', foot = null, wide = false, cls = ''
   let unfit = null;
   dlg.addEventListener('close', () => { if (unfit) unfit(); dlg.remove(); if (onClose) onClose(); });
   // 点遮罩关闭：按下和松开都在遮罩上才算（在输入框里拖选文字、松手落到遮罩上不算）
-  let downOnBackdrop = false;
-  dlg.addEventListener('pointerdown', e => { downOnBackdrop = e.target === dlg; });
-  dlg.addEventListener('click', e => { if (e.target === dlg && downOnBackdrop) tryClose(); downOnBackdrop = false; });
+  // 按坐标认「在面板外面」：面板万一被挤到屏幕外（iOS 键盘那一类），看得见的地方全是遮罩，点哪里都算外面，一定关得掉。
+  // 手指抬起就关（iOS 有时不给遮罩发 click）；关了以后紧跟着的那一下 click 吞掉，免得落到面板后面的按钮上
+  const outside = (e) => {
+    if (e.target !== dlg) return false;
+    const r = dlg.getBoundingClientRect ? dlg.getBoundingClientRect() : null;
+    return !r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let downOut = false;
+  dlg.addEventListener('pointerdown', e => { downOut = outside(e); });
+  dlg.addEventListener('pointercancel', () => { downOut = false; });
+  dlg.addEventListener('pointerup', e => {
+    if (!downOut || !outside(e)) return;                  // 在面板里按下（比如在输入框里拖选文字）、松手落到外面：不算
+    downOut = false;                                      // 这一下处理过了：后面的 click 不再问一遍（有没保存的修改时只问一次）
+    const was = dlg.open;
+    tryClose();
+    if (was && !dlg.open) swallowClick();
+  });
+  dlg.addEventListener('click', e => { if (downOut && outside(e) && dlg.open) tryClose(); downOut = false; });   // 没有 pointerup 的时候
   document.body.appendChild(dlg);
   dlg.showModal();
   unfit = fitSheet(dlg);
   return api;
+}
+/** 关掉面板以后 400 毫秒内的下一个 click 不算（是关面板那一下补发的，落在面板后面的按钮上会误点） */
+function swallowClick() {
+  const w = window;
+  const stop = (e) => { e.stopPropagation(); e.preventDefault(); off(); };
+  const off = () => { clearTimeout(timer); w.removeEventListener('click', stop, true); };
+  const timer = setTimeout(off, 400);
+  w.addEventListener('click', stop, true);
 }
 /**
  * 手机上的面板贴着「看得见的区域」的底边：iOS 弹出键盘时看得见的区域（visualViewport）变矮、还会被整个往下推，

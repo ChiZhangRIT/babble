@@ -58,3 +58,82 @@ test('没有 visualViewport（老浏览器、桌面）：面板照常开关，�
     dom.restore();
   }
 });
+
+/** 打开一个面板（最小 DOM 补上 showModal / close / getBoundingClientRect）→ { s, send(type, x, y, target), dom, done } */
+function openAt(rect, opts = {}) {
+  const dom = installDom();
+  const proto = Element.prototype;
+  const had = { showModal: proto.showModal, close: proto.close };
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; this.fire('close'); };
+  const s = sheet(new Element('div'), { title: '改名', ...opts });
+  s.el.getBoundingClientRect = () => rect;
+  const send = (type, x, y, target = s.el) => {
+    const ev = { type, target, clientX: x, clientY: y, stopped: false, prevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; } };
+    for (const fn of [...(s.el.events[type] || [])]) fn(ev);
+    return ev;
+  };
+  return { s, send, dom, done() { proto.showModal = had.showModal; proto.close = had.close; dom.restore(); } };
+}
+const SHEET = { left: 0, right: 390, top: 500, bottom: 844 };       // 手机上贴着底边的面板
+
+test('点遮罩：按下、抬起都在面板外面 → 关上；紧跟着补发的那一下 click 吞掉，不会点到后面的按钮', () => {
+  const o = openAt(SHEET);
+  try {
+    o.send('pointerdown', 200, 200);
+    o.send('pointerup', 200, 200);
+    assert.equal(o.s.el.open, false, '抬起就关');
+    const stops = [...(globalThis.window.events.click || [])];
+    assert.equal(stops.length, 1, '等着吞掉下一个 click');
+    const ev = { stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; } };
+    stops[0](ev);
+    assert.ok(ev.stopped && ev.prevented, '那一下 click 不往下传');
+    assert.equal((globalThis.window.events.click || new Set()).size, 0, '只吞一次');
+  } finally { o.done(); }
+});
+
+test('面板被挤到屏幕外面（iOS 键盘那一类）：看得见的地方点哪里都关得掉', () => {
+  const o = openAt({ left: 0, right: 390, top: 900, bottom: 1240 });   // 整个在屏幕（844 高）下面
+  try {
+    o.send('pointerdown', 195, 700);
+    o.send('pointerup', 195, 700);
+    assert.equal(o.s.el.open, false);
+  } finally { o.done(); }
+});
+
+test('在面板里按下（输入框里拖选文字）、松手落到外面：不关；在面板里点：不关', () => {
+  const o = openAt(SHEET);
+  try {
+    const input = new Element('input');
+    o.send('pointerdown', 100, 600, input);
+    o.send('pointerup', 100, 300);
+    o.send('click', 100, 300);
+    assert.equal(o.s.el.open, true, '拖出去不算');
+    o.send('pointerdown', 100, 600);                      // 面板自己的空白处（target 是面板，但在面板里面）
+    o.send('pointerup', 100, 600);
+    o.send('click', 100, 600);
+    assert.equal(o.s.el.open, true, '点在面板里不算');
+  } finally { o.done(); }
+});
+
+test('有没保存的修改（beforeClose 不让关）：点遮罩只问一次，不会抬起问一次、click 再问一次', () => {
+  let asked = 0;
+  const o = openAt(SHEET, { beforeClose: () => { asked++; return false; } });
+  try {
+    o.send('pointerdown', 200, 200);
+    o.send('pointerup', 200, 200);
+    o.send('click', 200, 200);
+    assert.equal(asked, 1);
+    assert.equal(o.s.el.open, true);
+    assert.equal((globalThis.window.events.click || new Set()).size, 0, '没关上：不吞 click');
+  } finally { o.done(); }
+});
+
+test('没有 pointer 事件的老路子：只有 click（按下也在外面）照样关', () => {
+  const o = openAt(SHEET);
+  try {
+    o.send('pointerdown', 200, 200);
+    o.send('click', 200, 200);
+    assert.equal(o.s.el.open, false);
+  } finally { o.done(); }
+});
