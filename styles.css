@@ -157,7 +157,7 @@ body[data-route="record"]::after { display: none; }
    iOS 26 装到主屏幕的 App：最上面没有贴着顶边的吸顶 / 固定的栏时，系统在状态栏下面画一条渐变的模糊，把第一行的按钮、大标题糊掉；
    有一条从 top: 0 开始、底色不透明的就不画（照房屋账本的 .topbar，四个 App 一样；推入的页面的 .navbar 本来就是）。
    栏是这一栏（.pane）的直接子元素、铺满它的宽，整页滚下去都吸得住（双栏时在左栏里吸），不能放进 .page-head（滚过大标题就不吸了）；
-   底色不能用渐变（按钮下半截会透出滚上去的字），录音页（近黑）里的跟着 --n-bg。不能指望安全区不是 0（主屏幕 App 的网页可能从状态栏下面才开始），
+   底色不能用渐变（按钮下半截会透出滚上去的字），录音页（近黑）里的跟着 --n-bg（那几屏的 .n-tbar 见「夜间录音」）。不能指望安全区不是 0（主屏幕 App 的网页可能从状态栏下面才开始），
    所以栏自己就有 44px（.toolbar）；没有按钮的设置也有这一行（空的），大标题还在原来的位置 */
 .top-bar { position: sticky; top: 0; z-index: 10; padding-top: env(safe-area-inset-top); background: var(--bg); }
 .view-record > .top-bar { background: var(--n-bg); }
@@ -939,9 +939,21 @@ textarea.ed-note { min-height: 56px; overflow-y: hidden; resize: none; }
 .night { display: flex; flex-direction: column; max-width: 560px; min-height: 100vh; min-height: 100dvh; margin: 0 auto;
   padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   color: var(--n-ink); -webkit-user-select: none; user-select: none; }
-.night *, .night *::before, .night *::after { transition: none !important; animation: none !important; }
-.night :focus-visible { outline: 2px solid var(--n-faint); outline-offset: 3px; }
-.night .ic { stroke-width: 1.7; }
+:is(.night, .n-tbar) *, :is(.night, .n-tbar) *::before, :is(.night, .n-tbar) *::after { transition: none !important; animation: none !important; }
+:is(.night, .n-tbar) :focus-visible { outline: 2px solid var(--n-faint); outline-offset: 3px; }
+:is(.night, .n-tbar) .ic { stroke-width: 1.7; }
+/* 吸顶栏：「只录音」那几屏（开始、录着、保存好了、出错）、床头模式的准备 / 收尾 / 结束 / 开不了，最上面也是一条吸顶栏（ui/dom.js 的 nightBar：
+   .top-bar.n-tbar > .toolbar，页面容器的第一个），iOS 26 主屏幕上的 App 才不在状态栏下面画模糊（见「顶栏」的 .top-bar：从 top: 0 吸顶、自己让开安全区、铺满宽度）。
+   底色是近黑的 --n-bg（.view-record > .top-bar），没有分隔线、不比页面亮；一行按 .night 的宽度、左右边距排，空的就是 44px。
+   「只录音」录着时 ✕ 和「边录边写」在这一行（.n-top）：和原来那一行一样（上面空 8px、52px 高），下面的计时、停止键还在原来的位置。
+   「边录边写」那一屏（.n-write）、整夜那一屏（.bed）自己固定、盖住整个屏幕，栏藏起来（hidden）。
+   有栏的时候这一栏竖着排：.night 占满栏下面剩下的高度（不多出一截能滚），自己不再让开安全区；居中的那一块上面不再多空 24px（栏空出来了），只往下挪了几 px */
+.top-bar.n-tbar { -webkit-user-select: none; user-select: none; }
+.top-bar.n-tbar > .toolbar { justify-content: flex-start; max-width: 560px; padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); }
+.top-bar.n-tbar > .toolbar.n-top { min-height: 60px; padding-top: 8px; }
+.pane.view-record:has(> .n-tbar:not([hidden])) { display: flex; flex-direction: column; }
+.n-tbar:not([hidden]) + .night { flex: 1 0 auto; width: 100%; min-height: 0; padding-top: 0; }
+.n-tbar:not([hidden]) + .night .n-center { padding-top: 0; }
 .n-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px 8px; text-align: center; }
 .n-attach { max-width: 340px; font-size: 13px; line-height: 1.6; color: var(--n-muted); }
 .n-attach-what { color: var(--n-ink); }
@@ -972,8 +984,7 @@ textarea.ed-note { min-height: 56px; overflow-y: hidden; resize: none; }
 .n-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--n-muted); font-size: 15px; }
 .n-link .ic { width: 18px; height: 18px; }
 
-/* 录音中 */
-.n-top { display: flex; align-items: center; min-height: 52px; }
+/* 录音中：最上面一行（✕ 取消、「边录边写」）在吸顶栏里（.n-top，见上面），下面是计时、电平，再下面一大块停止键 */
 .n-top .n-wtoggle { margin-left: auto; font-size: 14px; }
 .n-discard { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 12px 0 4px; border: 0; border-radius: 24px; background: none; color: #56545f; font-size: 13px;
   -webkit-touch-callout: none; touch-action: manipulation; }
@@ -1002,7 +1013,7 @@ textarea.ed-note { min-height: 56px; overflow-y: hidden; resize: none; }
 .n-stop:focus-visible, .n-stopbar:focus-visible, .n-btn.main:focus-visible { outline: none; border-color: rgba(214, 122, 141, .75); box-shadow: inset 0 0 0 1px rgba(214, 122, 141, .45); }
 /* 横屏（iPhone 横过来高度只有 390 左右）：计时缩小、停止键变矮，整块都在屏幕里 */
 @media (max-height: 500px) {
-  .n-top { min-height: 44px; }
+  .top-bar.n-tbar > .toolbar.n-top { min-height: 52px; }      /* 8 + 44 */
   .n-head { padding: 0 0 10px; }
   .n-timer { font-size: 48px; line-height: 56px; }
   .n-stop { min-height: 120px; padding: 12px; border-radius: 28px; }
@@ -1110,7 +1121,7 @@ body[data-route="record"] dialog.sheet .dev-emoji { filter: brightness(.6) satur
 body[data-route="record"] #toast { background: var(--n-panel); color: var(--n-ink); box-shadow: 0 0 0 1px var(--n-line); transition: none; }
 body[data-route="record"] #toast button { color: var(--n-rose); }
 
-/* ---------- 床头模式（#/rec?bed=1，views/bedside.js）：准备、收尾、结束、开不了用上面的 .night / .n-*；整夜那一屏是纯黑的 .bed ---------- */
+/* ---------- 床头模式（#/rec?bed=1，views/bedside.js）：准备、收尾、结束、开不了用上面的 .night / .n-*（最上面是空的 .n-tbar）；整夜那一屏是纯黑的 .bed ---------- */
 .bed-ready .n-center { gap: 14px; }
 .bed-h { font-size: 21px; font-weight: 500; letter-spacing: .12em; margin-right: -.12em; color: var(--n-ink); }
 .bed-lead, .bed-tips, .bed-auto, .bed-vad, .bed-space { width: min(100%, 440px); text-align: left; }

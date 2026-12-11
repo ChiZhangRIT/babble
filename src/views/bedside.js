@@ -6,10 +6,12 @@
 //   整夜：纯黑，一小块很暗的字（在听 · 几点开始 · 存了几段 / 暂停了和原因 / 最多一条警告），每分钟换个位置防烙印；
 //         不动、不闪、没有秒。底下「按住结束」要按 2 秒（点一下只提示）。要点一下才能接着听时整屏都是「点一下，接着听」
 //   收尾 → 结束：听了多久、存了几段（有没存进来的也说）、「去看这一晚」、提醒把自动锁定改回来。开不了 → 原因和「再试一次」
+// 除了整夜那一屏，最上面都是一条空的吸顶栏（ui/dom.js 的 nightBar，页面容器的第一个；iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar）；
+//   整夜那一屏自己固定、纯黑、盖住整个屏幕，那时藏起来。
 // 引擎见 core/bedside.js（deps.createBedside 可以换成假的）；开始和「点一下」都必须在点按里同步调用（iOS 的麦克风、常亮、声音会话要手势）。
 // 开着的时候暂停同步（ctx.sync.pause），离开这页先问（ctx.guard，床头模式的说法），离开 = 结束（end('leave')）。
 // 自己管更新（onChange 什么也不做）：同步、别的页面改数据都不重画，整夜的黑屏不能闪。
-import { h, icon, longPress } from '../ui/dom.js';
+import { h, icon, longPress, nightBar } from '../ui/dom.js';
 import { stopAll } from '../ui/player.js';
 import { createBedside, LIVE_LOCK, GAP_REASONS } from '../core/bedside.js';
 import { P } from '../core/nightDetect.js';
@@ -50,6 +52,7 @@ export function render(main, params, ctx, deps = {}) {
   let resume = null, tab = null, prepared = false, vad = null, room = null, summary = null;
   let moveTimer = null, spot = 0, offPress = null, pressFired = false, wasTap = false;
   const sr = h('p.sr-only', { role: 'status', 'aria-live': 'polite' });
+  const bar = nightBar();
 
   // ---------- 引擎状态 → 页面 ----------
   function onStatus(s) {
@@ -124,7 +127,8 @@ export function render(main, params, ctx, deps = {}) {
     focusEl = null; wasTap = false;
     const next = screen === 'ready' ? readyView() : screen === 'live' ? liveView() : screen === 'ended' ? endedView() : screen === 'error' ? errorView()
       : busyView(t(screen === 'starting' ? 'bed.starting' : 'bed.ending'));
-    if (cur) cur.replaceWith(next); else main.append(next, sr);
+    bar.hidden = screen === 'live';
+    if (cur) cur.replaceWith(next); else main.append(bar, next, sr);
     cur = next;
     if (screen !== 'live') text(sr, '');
     paint();

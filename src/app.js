@@ -4,7 +4,7 @@
 // ===== 页面接口 =====
 // export function render(main, params, ctx) → 清理函数 | { cleanup?(), onChange?(info) } | undefined
 //   main    空的容器（<section class="pane view view-<name>">），页面自己画顶栏和内容。第一个子元素一定是从最上面开始的吸顶栏：
-//           顶层页面（列表、日历、设置）是 ui/dom.js 的 topBar（没有按钮也要有），推入的页面是 header.navbar（iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar；录音页是全屏近黑的，没有：「边录边写」那一屏自己固定在最上面、底色不透明，别的几种样子还没定，见 README）
+//           顶层页面（列表、日历、设置）是 ui/dom.js 的 topBar（没有按钮也要有），推入的页面是 header.navbar（iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar；录音页是全屏近黑的：「边录边写」那一屏、床头模式整夜那一屏自己固定在最上面、底色不透明，别的几屏是近黑的 nightBar，见 README）
 //   params  { name, path, id, sub, clip, query, pane, selected, hash }
 //           name: 'list' | 'calendar' | 'entry' | 'editor' | 'deleted' | 'record' | 'night' | 'import' | 'settings' | 'diag'
 //           #/ → list；#/cal、#/cal/YYYY-MM、#/cal/YYYY-MM-DD → calendar（sub 是后面那段或 null）

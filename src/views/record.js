@@ -2,6 +2,8 @@
 //   边录边写（默认）：顶上一条（红点、计时、电平、「停止」），下面是写原话的地方（和编辑页一样：说话人按钮、反应表情、楷体文本框，
 //     预填「👰🏻‍♀️ “”」、光标在引号中间）。整页贴着看得见的区域（visualViewport）：iPhone 弹出键盘时「停止」也一直在最上面。
 //   只录音：录音时下面一大块都是「停止并保存」。
+// 最上面是吸顶栏（ui/dom.js 的 nightBar，页面容器的第一个；iOS 26 主屏幕 App 顶上的模糊，见 styles.css 的 .top-bar）：「只录音」录着时 ✕ 和「边录边写」
+//   就在这一行，开始、保存好了、出错时是空的一行；边录边写时藏起来（那一屏自己固定在最上面、底色不透明，盖住整个屏幕）。
 // 录音机见 core/recorder.js：每秒一片先存进本机；停下（自己点、到时间、被打断、离开这页、切到后台）就拼好存成一段，
 // 马上建条目（或接到 attach 那条），写的字一起存进去；条目存好以后才清掉恢复记录——中途 App 没了，下次启动 recoverPending 会把它交回来。
 // 写的字每 400 毫秒、切到后台时另存一份（babble.edit.rec，见 core/drafts.js）：App 被杀掉，下次启动时和找回的录音放进同一条。
@@ -31,7 +33,7 @@
 // deps（测试用）：createRecorder 换成假的录音机；setTimeout / clearTimeout 换成手动的（撤销的 10 秒、先不上传的 2 分钟、离开时最多等 70 秒存完）；
 //   locks 换成假的 navigator.locks（null = 没有）。
 // #/rec?bed=1 是床头模式：第一行就整个交给 views/bedside.js（外壳的近黑、没有底栏侧栏这些照样有）；空闲时提示下面放它的入口（bedLink）。
-import { h, icon, download } from '../ui/dom.js';
+import { h, icon, download, nightBar } from '../ui/dom.js';
 import { stopAll } from '../ui/player.js';
 import { createRecorder, REC_LOCK } from '../core/recorder.js';
 import { extForMime } from '../core/audioStore.js';
@@ -195,8 +197,9 @@ export function render(main, params, ctx, deps = {}) {
   const top = h('div.n-main');
   const foot = h('nav.n-links.n-wfoot');
   const live = h('p.sr-only', { role: 'status', 'aria-live': 'polite' });
+  const bar = nightBar(), barRow = bar.children[0];
   root.append(top, writeBox, foot);
-  main.append(root, live);
+  main.append(bar, root, live);
 
   // 贴着看得见的区域：iPhone 弹出键盘时可见区域变矮、还可能往下滚，整页跟着（停止键一直在上面）；矮的时候换紧凑的样子
   const vv = window.visualViewport || null;
@@ -512,12 +515,15 @@ export function render(main, params, ctx, deps = {}) {
     clearInterval(tick); tick = null;
     meterFill = timerEl = subEl = warnEl = null;
     root.dataset.phase = phase;
-    const writing = writeOn();
+    const writing = writeOn(), recRow = !writing && (phase === 'recording' || phase === 'stopping');
     root.classList.toggle('n-write', writing);
     writeBox.hidden = !writing;
     foot.hidden = !writing;
+    bar.hidden = writing;
+    barRow.classList.toggle('n-top', recRow);
+    fill(barRow, recRow ? recordingRow() : null);
     if (writing) { fill(top, ...writeTop()); fill(foot, ...writeFoot()); paintDone(); fit(); }
-    else if (phase === 'recording' || phase === 'stopping') fill(top, ...recordingView());
+    else if (recRow) fill(top, ...recordingView());
     else if (phase === 'saved') fill(top, ...savedView());
     else if (phase === 'error') fill(top, ...errorView());
     else fill(top, ...idleView());
@@ -591,8 +597,6 @@ export function render(main, params, ctx, deps = {}) {
       h('b', null, stopping ? savingText() : t('rec.stop')),
       stopping ? null : h('small', null, t('rec.stopHint')));
     return [
-      h('div.n-top', null, cancelBtn(stopping, true),
-        h('button.n-link.n-wtoggle', { type: 'button', onclick: () => setWrite(true) }, icon('bubble'), t('rec.writeToo'))),
       h('div.n-head', null,
         h('p.n-status', null, h('i', { 'aria-hidden': 'true' }), stopping ? savingText() : t('rec.recording')),
         timerEl,
@@ -601,6 +605,9 @@ export function render(main, params, ctx, deps = {}) {
       stopBtn,
     ];
   }
+  /** 录着时吸顶栏里那一行（.n-top）：左边 ✕ 取消（旁边写「取消」，存的时候藏起来）、右边「边录边写」 */
+  const recordingRow = () => [cancelBtn(phase === 'stopping', true),
+    h('button.n-link.n-wtoggle', { type: 'button', onclick: () => setWrite(true) }, icon('bubble'), t('rec.writeToo'))];
   function paintSub() {
     if (!subEl) return;
     const st = rec.stats();

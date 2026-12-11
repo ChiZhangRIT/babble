@@ -4,15 +4,19 @@
 //     推入的页面的 .navbar 本来就是这样（只看没被改坏）；宽屏的侧栏整个吸顶；双栏右栏空着时不多出一截能滚；滚到某一块时让开吸顶的栏；
 //   顶层页面（列表、日历、设置）的第一个子元素就是它，导入 / 记一条在里面、不在大标题里，数据变了也还是第一个、只有一个；
 //   冷启动真的 app.js（双栏）：左栏的列表、右栏空着时都是它在最上面，看条目时右栏是 .navbar；恢复数据那一屏也是（tests/recovery.test.mjs 冷启动看）；
-//   录音页「边录边写」那一屏固定在最上面、底色不透明；
+//   录音页「边录边写」那一屏固定在最上面、底色不透明；录音页别的几屏（「只录音」开始、录着、存着、保存好了、出错，床头模式的准备 / 收尾 / 结束 / 开不了）
+//     第一个子元素是近黑的吸顶栏（ui/dom.js 的 nightBar），「只录音」录着时 ✕ 和「边录边写」在栏里；边录边写、整夜那一屏时栏藏起来；
+//     CSS：没有分隔线、不变亮，录着时那一行和原来一样高，有栏时 .night 占满下面剩下的、不再自己让开安全区；
 //   键盘 Tab 给的焦点被吸顶的栏挡住时滚出来（ui/dom.js 的 revealOnTab / revealFocused），程序放回的焦点、手指点的不滚。
-// 全是编的数据，不访问 GitHub。
+// 全是编的数据（假的录音机、假的床头模式引擎，没有真的录音），不访问 GitHub。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render as renderList } from '../src/views/list.js';
 import { render as renderCal } from '../src/views/calendar.js';
 import { render as renderSettings } from '../src/views/settings.js';
+import { render as renderRecord } from '../src/views/record.js';
+import { render as renderBed } from '../src/views/bedside.js';
 import { revealFocused, revealOnTab } from '../src/ui/dom.js';
 import { memoryStore } from '../src/core/audioStore.js';
 import * as state from '../src/core/state.js';
@@ -98,6 +102,46 @@ test('styles.css：恢复数据那一屏的栏从滚动的容器最上面开始�
   assert.equal(decl(write, 'background'), 'var(--n-bg)');
 });
 
+test('styles.css：录音页那几屏的吸顶栏（.top-bar.n-tbar）近黑、没有分隔线、按 .night 排；录着时那一行和原来一样高；有栏时 .night 占满下面剩下的、不再让开安全区', () => {
+  // 从 top: 0 吸顶、自己让开安全区、不透明都是 .top-bar 的（上面查过），这里只能是近黑
+  assert.equal(decl(rule('.view-record > .top-bar'), 'background'), 'var(--n-bg)');
+  // 夜里用：提到 .n-tbar 的规则都不画线、不加底色和阴影、不调亮（字的颜色跟着里面的 .n-link / .n-discard，和原来一样暗）
+  const barRules = [...CSS_TEXT.matchAll(/(^|\n)([^{}\n]*\.n-tbar[^{}\n]*)\{([^}]*)\}/g)];
+  assert.ok(barRules.length >= 6, '找到的 .n-tbar 规则太少：' + barRules.length);
+  for (const [, , sel, body] of barRules) {
+    for (const p of ['border', 'border-top', 'border-bottom', 'box-shadow', 'background', 'color', 'filter', 'opacity']) assert.equal(decl(body, p), null, `${sel.trim()} 不该有 ${p}`);
+  }
+  // 一行：和 .night 一样限宽、一样的左右边距（✕ 在原来的位置）；比 body[data-layout="phone"] :is(.page-head, .toolbar) 的 20px 更具体（三个 class）
+  const tb = rule('.top-bar.n-tbar > .toolbar');
+  const night = rule('.night');
+  assert.equal(decl(tb, 'max-width'), decl(night, 'max-width'));
+  assert.equal(decl(tb, 'padding'), '0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))');
+  assert.ok(decl(night, 'padding').includes(' max(12px, env(safe-area-inset-right)) ') && decl(night, 'padding').endsWith(' max(12px, env(safe-area-inset-left))'), decl(night, 'padding'));
+  assert.equal(decl(tb, 'min-height'), null, '空的那一行就是 .toolbar 的 44px');
+  // 只录音录着时 ✕ 那一行：和原来一样上面空 8px、52px 高（横屏 44px），下面的计时、停止键不动
+  const row = rule('.top-bar.n-tbar > .toolbar.n-top');
+  assert.equal(decl(row, 'min-height'), '60px');
+  assert.equal(decl(row, 'padding-top'), '8px');
+  const short = CSS_TEXT.slice(CSS_TEXT.indexOf('@media (max-height: 500px) {'));
+  assert.ok(/^@media \(max-height: 500px\) \{\n {2}\.top-bar\.n-tbar > \.toolbar\.n-top \{ min-height: 52px; \}/.test(short), '横屏：8 + 44');
+  assert.ok(!/(^|\n)[ \t]*\.n-top\s*\{/.test(CSS_TEXT), '原来那一行（.night 里的 .n-top）的规则不要了');
+  // 有栏时：这一栏竖着排，.night 占满栏下面剩下的（不多出一截能滚），不再自己让开安全区；居中的那一块上面不再多空 24px
+  const pane = rule('.pane.view-record:has(> .n-tbar:not([hidden]))');
+  assert.equal(decl(pane, 'display'), 'flex');
+  assert.equal(decl(pane, 'flex-direction'), 'column');
+  const below = rule('.n-tbar:not([hidden]) + .night');
+  assert.equal(decl(below, 'flex'), '1 0 auto');
+  assert.equal(decl(below, 'width'), '100%');
+  assert.equal(decl(below, 'min-height'), '0', '不再是 100dvh（栏已经占了一截）');
+  assert.equal(decl(below, 'padding-top'), '0', '不再让开安全区（栏让开了）');
+  assert.equal(decl(rule('.n-tbar:not([hidden]) + .night .n-center'), 'padding-top'), '0');
+  // 栏里的按钮和 .night 里的一样：没有过渡、焦点框暗、图标线细
+  assert.ok(CSS_TEXT.includes(':is(.night, .n-tbar) *, :is(.night, .n-tbar) *::before, :is(.night, .n-tbar) *::after { transition: none !important; animation: none !important; }'));
+  assert.ok(CSS_TEXT.includes(':is(.night, .n-tbar) :focus-visible { outline: 2px solid var(--n-faint); outline-offset: 3px; }'));
+  assert.ok(CSS_TEXT.includes(':is(.night, .n-tbar) .ic { stroke-width: 1.7; }'));
+  assert.equal(decl(rule('.top-bar.n-tbar'), 'user-select'), 'none');
+});
+
 // ---------- 顶层页面 ----------
 /** 列表 / 日历：照 tests/swipeView.test.mjs 的最小 ctx */
 function listSetup() {
@@ -179,6 +223,162 @@ test('设置首页：没有按钮也有一行空的吸顶栏，大标题在它�
     assert.equal(main.children[1].querySelector('h1').textContent, t('nav.settings'));
     await flush();                                   // 存储用量这些是异步读的：读完再拆掉假的 DOM
   } finally { handle.cleanup(); d.restore(); }
+});
+
+// ---------- 录音页、床头模式（放在冷启动 app.js 前面：它订阅了 state.js，之后改数据会叫到它） ----------
+/** 录音页的第一个子元素是近黑的吸顶栏（.top-bar.n-tbar > .toolbar），整页只有这一条；下一个是 .night */
+function assertNightBar(main, where) {
+  const bar = main.children[0];
+  assert.ok(bar && cls(bar, 'top-bar') && cls(bar, 'n-tbar'), `${where}：第一个子元素应该是 .top-bar.n-tbar，是 ${bar && (bar.className || bar.tag)}`);
+  assert.equal(bar.children.length, 1);
+  assert.ok(cls(bar.children[0], 'toolbar'), `${where}：栏里是一行 .toolbar`);
+  assert.equal(main.querySelectorAll('.top-bar').length, 1, `${where}：只有一条`);
+  return bar;
+}
+/** 录音页：照 tests/recordView.test.mjs 的 ctx（真的 state.js、memoryStore），录音机是假的：状态由测试推着走 */
+function recSetup({ recOnly = true } = {}) {
+  const dom = installDom({ localStorage: fakeStorage() });
+  const make = dom.doc.createElement;
+  dom.doc.createElement = (tag) => { const el = make(tag); el.style.setProperty = (k, v) => { el.style[k] = v; }; return el; };
+  Element.prototype.setSelectionRange = function (a, b) { this.selectionStart = a; this.selectionEnd = b; };
+  Element.prototype.blur = function () { if (globalThis.document.activeElement === this) globalThis.document.activeElement = null; };
+  setLang('zh-Hans');
+  state.load({ storage: fakeStorage(), locks: null });
+  state.setLocal({ recOnly });
+  let o = null, st = 'idle';
+  const set = (s, info = {}) => { st = s; o.onState(s, info); };
+  const recorder = { get state() { return st; }, async start() { set('requesting'); set('recording', { recId: 'r_1' }); },
+    async stop() { set('stopping', { reason: 'user' }); }, elapsedMs: () => 3000, stats: () => ({ wakeLock: true }) };
+  const entry = (id) => (id && state.getState().data.entries[id]) || null;
+  const ctx = {
+    t, lang: () => 'zh-Hans', get state() { return state.getState(); }, get local() { return state.getLocal(); }, setLocal: (p) => state.setLocal(p),
+    entry, newEntry: (f) => makeEntry(f),
+    put(e) { state.mutate(s => { s.data.entries[e.id] = normalizeEntry(stamp({ ...e }, s.data.entries[e.id]), e.id); }); return entry(e.id); },
+    update: (id, patch) => ctx.put({ ...entry(id), ...patch, id }), mutate: (fn) => state.mutate(fn),
+    on: (ev, fn) => (ev === 'change' ? state.subscribe((s, info) => fn(info)) : () => {}),
+    audio: memoryStore(), recovered: Promise.resolve([]), sync: { pause: () => () => {}, status: () => ({ on: false }) },
+    toast: () => ({ close() {} }), navigate() {}, back() {},
+  };
+  const main = new Element('main');
+  const page = renderRecord(main, { name: 'record', query: {} }, ctx, { createRecorder: (opts) => { o = opts; return recorder; }, setTimeout: () => 0, clearTimeout() {}, locks: null });
+  const night = () => main.children[1];
+  return { main, set, night, phase: () => night().dataset.phase,
+    btn: (label) => find(main, el => el.tag === 'button' && !el.hidden && el.textContent.includes(label)),
+    done: async () => { page.cleanup(); await flush(); delete Element.prototype.setSelectionRange; delete Element.prototype.blur; dom.restore(); } };
+}
+
+test('录音页「只录音」：开始、录着、存着、保存好了、出错，第一个子元素都是吸顶栏；录着时 ✕ 和「边录边写」在栏里（.n-top）、不在 .night 里，别的几屏是空的一行', async () => {
+  const r = recSetup({ recOnly: true });
+  try {
+    const bar = assertNightBar(r.main, '开始录音前');
+    assert.equal(bar.hidden, false);
+    assert.ok(cls(r.night(), 'night') && !cls(r.night(), 'n-write'));
+    assert.equal(bar.children[0].children.length, 0, '开始前是空的一行');
+    assert.ok(!cls(bar.children[0], 'n-top'));
+
+    await r.btn(t('rec.start')).fire('click');
+    await flush();
+    assert.equal(r.phase(), 'recording');
+    assertNightBar(r.main, '录着');
+    const row = bar.children[0];
+    assert.ok(cls(row, 'n-top'), '录着时那一行和原来一样高');
+    assert.equal(row.children.length, 2);
+    assert.ok(cls(row.children[0], 'n-discard') && cls(row.children[1], 'n-wtoggle'), '左边 ✕ 取消、右边「边录边写」');
+    assert.ok(row.children[0].textContent.includes(t('common.cancel')) && row.children[1].textContent.includes(t('rec.writeToo')));
+    assert.ok(!find(r.night(), el => cls(el, 'n-discard') || cls(el, 'n-wtoggle')), '.night 里不再有那一行');
+    assert.ok(find(r.night(), el => cls(el, 'n-stop')), '停止键还在 .night 里');
+    assert.ok(cls(r.night().children[0].children[0], 'n-head'), '.night 最上面是计时那一块');
+
+    r.set('stopping', { reason: 'user' });
+    assertNightBar(r.main, '存着');
+    assert.ok(cls(bar.children[0], 'n-top'), '存的时候那一行不变矮（✕ 藏起来了）');
+    assert.equal(bar.children[0].children[0].hidden, true);
+    assert.equal(bar.children[0].children[1].hidden, false);
+
+    r.set('saved', { sha256: 'a'.repeat(64), bytes: 1200, mime: 'audio/mp4', durationSec: 3, startedAt: Date.now() - 3000, tz: null, recId: 'r_1', reason: 'user', chunks: 1 });
+    await flush();
+    assert.equal(r.phase(), 'saved');
+    assertNightBar(r.main, '保存好了');
+    assert.equal(bar.hidden, false);
+    assert.equal(bar.children[0].children.length, 0, '保存好了是空的一行');
+    assert.ok(!cls(bar.children[0], 'n-top'));
+
+    r.set('error', { code: 'denied' });
+    assert.equal(r.phase(), 'error');
+    assertNightBar(r.main, '出错');
+    assert.equal(bar.children[0].children.length, 0, '出错是空的一行');
+    assert.equal(r.main.children[0], bar, '一直是同一条栏');
+  } finally { await r.done(); }
+});
+
+test('录音页：边录边写那一屏（自己固定在最上面）时栏藏起来、里面是空的；录着时在栏里点「边录边写」→ 藏起来，点「只录音」→ ✕ 那一行回到栏里', async () => {
+  const w = recSetup({ recOnly: false });
+  try {
+    const bar = assertNightBar(w.main, '边录边写');
+    assert.equal(bar.hidden, true);
+    assert.equal(bar.children[0].children.length, 0);
+    assert.ok(cls(w.night(), 'n-write'));
+  } finally { await w.done(); }
+
+  const r = recSetup({ recOnly: true });
+  try {
+    await r.btn(t('rec.start')).fire('click');
+    await flush();
+    const bar = r.main.children[0];
+    await find(bar, el => cls(el, 'n-wtoggle')).fire('click');
+    assert.equal(bar.hidden, true, '换成边录边写：栏藏起来');
+    assert.equal(bar.children[0].children.length, 0);
+    assert.ok(!cls(bar.children[0], 'n-top'));
+    assert.ok(cls(r.night(), 'n-write'));
+    assert.ok(find(r.night(), el => cls(el, 'n-bar')), '边录边写自己最上面那一条（✕、计时、停止）');
+    await r.btn(t('rec.recOnly')).fire('click');
+    assert.equal(bar.hidden, false, '换回只录音：栏又出来');
+    assertNightBar(r.main, '换回只录音');
+    assert.ok(cls(bar.children[0], 'n-top'));
+    assert.equal(bar.children[0].children.length, 2);
+  } finally { await r.done(); }
+});
+
+test('床头模式：准备、收尾（开始中 / 结束中）、结束、开不了，第一个子元素都是空的吸顶栏；整夜那一屏（.bed）时藏起来', async () => {
+  const dom = installDom();
+  setLang('zh-Hans');
+  let o = null, st = { phase: 'idle', sessionId: null, nightOf: null, startedAt: null, autoEndAt: null, listening: false, gap: null, clips: 0, lastClipAt: null,
+    vad: 'loading', wake: false, capture: null, warn: null, error: null };
+  const set = (p) => { st = { ...st, ...p }; o.onStatus({ ...st }); };
+  const engine = { get phase() { return st.phase; }, prepare: () => Promise.resolve({ vad: 'ready', budgetSec: 36000 }), start: () => Promise.resolve(),
+    tapResume: () => Promise.resolve(), end: () => Promise.resolve({ sessionId: 'n_1', nightOf: '2026-11-17', reason: 'user', listenedMs: 3600000, clips: 2 }),
+    dispose() {}, status: () => ({ ...st }) };
+  const ctx = { t, lang: () => 'zh-Hans', device: 'Test', state: { settings: { nightStart: '21:00', nightEnd: '07:00', speakers: { nn: { name: '测试NN' }, me: { name: '' } } } },
+    local: {}, setLocal() {}, night: {}, sync: { pause: () => () => {} }, toast() {}, navigate() {}, back() {}, guard() {} };
+  const main = new Element('main');
+  const handle = renderBed(main, { name: 'record', query: { bed: '1' } }, ctx, { createBedside: (opts) => { o = opts; return engine; }, locks: null, sttBusy: () => false,
+    onJob: () => () => {}, setInterval: () => 1, clearInterval() {}, holdMs: 5, moveMs: 60000 });
+  try {
+    await flush();
+    const bar = assertNightBar(main, '准备');
+    const second = () => main.children[1];
+    const check = (where, cl) => {
+      assert.equal(main.children[0], bar, `${where}：还是那一条`);
+      assertNightBar(main, where);
+      assert.equal(bar.hidden, false, where);
+      assert.equal(bar.children[0].children.length, 0, `${where}：空的一行`);
+      assert.ok(cls(second(), 'night') && (!cl || cls(second(), cl)), `${where}：下面是 .night`);
+    };
+    check('准备', 'bed-ready');
+    set({ phase: 'starting' });
+    check('正在开始');
+    set({ phase: 'live', sessionId: 'n_1', nightOf: '2026-11-17', startedAt: Date.now(), listening: true, vad: 'on', wake: true });
+    assert.equal(bar.hidden, true, '整夜那一屏：栏藏起来');
+    assert.ok(cls(second(), 'bed'));
+    set({ phase: 'ending' });
+    check('正在结束');
+    set({ phase: 'ended', listening: false });
+    await flush();
+    check('结束', 'bed-done');
+    set({ phase: 'error', error: { code: 'denied' } });
+    check('开不了');
+    assert.ok(find(second(), el => cls(el, 'n-error')));
+  } finally { handle.cleanup(); await flush(); dom.restore(); }
 });
 
 // ---------- 冷启动 app.js：双栏 ----------

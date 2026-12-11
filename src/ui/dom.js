@@ -48,6 +48,12 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
  * 没有按钮的页面也要有（空的 44px），大标题还在原来的位置
  */
 export const topBar = (...actions) => h('div.top-bar', null, h('div.toolbar', null, ...actions));
+/**
+ * 录音页（近黑）那几屏最上面的吸顶栏：和 topBar 一样（.top-bar > .toolbar），加 .n-tbar（底色 --n-bg、按 .night 的宽度和边距排，见 styles.css）。
+ * views/record.js（「只录音」开始、录着、保存好了、出错）、views/bedside.js（准备、收尾、结束、开不了）放在页面容器的第一个；
+ * 「边录边写」那一屏、整夜那一屏自己就盖住整个屏幕，那时藏起来（hidden）
+ */
+export const nightBar = () => h('div.top-bar.n-tbar', null, h('div.toolbar'));
 /** 吸顶的顶栏（.top-bar / .navbar）下沿在屏幕上的位置：被它挡住的不算看得见，判断要不要滚过去从这里量（不在页面容器里的 → 0） */
 export function barBottom(el) {
   const pane = el.closest('.pane');
