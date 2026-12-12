@@ -1020,6 +1020,7 @@ textarea.ed-note { min-height: 56px; overflow-y: hidden; resize: none; }
   .n-stop-ic { width: 56px; height: 56px; border-radius: 16px; }
   .n-stop b { margin-top: 12px; }
   .n-center { gap: 10px; padding: 8px; }
+  .n-tbar:not([hidden]) + .night .n-center { padding-top: 8px; }   /* 上面那条 padding-top: 0 更具体：横屏内容比屏幕高，不留这 8px 就贴着栏、猪鼻子的光晕顶上被切掉 */
   .n-big { font-size: 44px; }
   .n-acts { margin-top: 4px; gap: 8px; }
   .n-btn { min-height: 44px; }

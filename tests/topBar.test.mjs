@@ -135,6 +135,14 @@ test('styles.css：录音页那几屏的吸顶栏（.top-bar.n-tbar）近黑、�
   assert.equal(decl(below, 'min-height'), '0', '不再是 100dvh（栏已经占了一截）');
   assert.equal(decl(below, 'padding-top'), '0', '不再让开安全区（栏让开了）');
   assert.equal(decl(rule('.n-tbar:not([hidden]) + .night .n-center'), 'padding-top'), '0');
+  // 横屏（内容比屏幕高，那一块从栏下面开始）：上面这条比横屏的 .n-center { padding: 8px } 更具体，横屏里要再写一遍 8px、排在它后面，
+  // 不然内容贴着栏、猪鼻子的光晕顶上被切掉
+  const shortBody = short.slice(0, short.indexOf('\n}'));
+  assert.ok(shortBody.includes('\n  .n-center { gap: 10px; padding: 8px; }'));
+  const shortCenter = /\n[ \t]*\.n-tbar:not\(\[hidden\]\) \+ \.night \.n-center\s*\{([^}]*)\}/.exec(shortBody);
+  assert.ok(shortCenter, '横屏里没有 .n-tbar:not([hidden]) + .night .n-center');
+  assert.equal(decl(shortCenter[1], 'padding-top'), '8px', '横屏');
+  assert.ok(CSS_TEXT.indexOf('.n-tbar:not([hidden]) + .night .n-center { padding-top: 0; }') < CSS_TEXT.indexOf('@media (max-height: 500px) {'), '横屏那条要排在后面才盖得过');
   // 栏里的按钮和 .night 里的一样：没有过渡、焦点框暗、图标线细
   assert.ok(CSS_TEXT.includes(':is(.night, .n-tbar) *, :is(.night, .n-tbar) *::before, :is(.night, .n-tbar) *::after { transition: none !important; animation: none !important; }'));
   assert.ok(CSS_TEXT.includes(':is(.night, .n-tbar) :focus-visible { outline: 2px solid var(--n-faint); outline-offset: 3px; }'));
