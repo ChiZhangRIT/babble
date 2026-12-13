@@ -568,6 +568,7 @@ test('app.js：墓碑对页面不可见、写不进去；永久删除了的录�
   st.data.entries.e_rm = normalizeEntry({ ...live('e_rm'), removedAudio: [item(B, { removedAt: 4000 })] }, 'e_rm');
   st.data.entries.e_del = deleted('e_del', [], 5000);
   st.data.entries.t_gone = tomb('t_gone', [G]);
+  st.settings.nightOpensRecorder = false;                 // 夜里跑测试也停在列表（不进录音页）
   const storage = fakeStorage([['babble.state', JSON.stringify(st)], ['babble.local', JSON.stringify({ device: 'iPad', whoAsked: true })]]);
   const loc = { hash: '#/', protocol: 'http:' };
   let txs = 0;

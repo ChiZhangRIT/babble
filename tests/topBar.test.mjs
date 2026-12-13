@@ -20,7 +20,7 @@ import { render as renderBed } from '../src/views/bedside.js';
 import { revealFocused, revealOnTab } from '../src/ui/dom.js';
 import { memoryStore } from '../src/core/audioStore.js';
 import * as state from '../src/core/state.js';
-import { makeEntry, normalizeEntry, stamp, live, byNewest } from '../src/core/store.js';
+import { blankState, makeEntry, normalizeEntry, stamp, live, byNewest } from '../src/core/store.js';
 import { setLang, t } from '../src/i18n.js';
 import { Element, find, fakeStorage, installDom } from './helpers/dom.mjs';
 
@@ -391,7 +391,9 @@ test('床头模式：准备、收尾（开始中 / 结束中）、结束、开�
 
 // ---------- 冷启动 app.js：双栏 ----------
 test('冷启动（双栏）：左栏列表、右栏空着时最上面都是吸顶栏；看条目时右栏最上面是 .navbar', async () => {
-  const storage = fakeStorage([['babble.local', JSON.stringify({ device: 'iPad', who: 'me', whoAsked: true })]]);
+  const st = blankState();
+  st.settings.nightOpensRecorder = false;                 // 夜里跑测试也停在列表（不进录音页）
+  const storage = fakeStorage([['babble.state', JSON.stringify(st)], ['babble.local', JSON.stringify({ device: 'iPad', who: 'me', whoAsked: true })]]);
   const loc = { hash: '#/', protocol: 'http:' };
   const locks = { request(name, opts, cb) { return Promise.resolve().then(() => (cb || opts)({ name })); } };
   const dom = installDom({ localStorage: storage, location: loc, history: { state: {}, replaceState(s, title, hash) { loc.hash = hash; } },
@@ -422,7 +424,7 @@ test('冷启动（双栏）：左栏列表、右栏空着时最上面都是吸�
     await flush();
     assert.equal(app.ctx.layout(), 'two');
     const { list, detail } = app.mounted;
-    assert.equal(list.name, 'list');
+    assert.equal(list?.name, 'list', '冷启动停在列表：' + loc.hash);
     assertBarFirst(list.el, '双栏左栏');
     assert.equal(detail.name, 'empty');
     assert.ok(cls(detail.el.children[0], 'top-bar'), '右栏空着时最上面也是一行吸顶栏');

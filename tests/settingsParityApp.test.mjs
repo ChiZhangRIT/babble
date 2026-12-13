@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { Element, find, fakeStorage, installDom } from './helpers/dom.mjs';
 import { t } from '../src/i18n.js';
 import { UPDATE_EVERY } from '../src/core/update.js';
+import { blankState } from '../src/core/store.js';
 
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
 const cls = (el) => (el.className || el.attrs.class || '').split(' ');
@@ -16,7 +17,9 @@ const d0 = new Date(), SOON = new Date(d0.getFullYear(), d0.getMonth(), d0.getDa
 const env = { dom: null, app: null, reg: null, fetches: 0 };
 
 before(async () => {
-  const storage = fakeStorage([['babble.local', JSON.stringify({ device: 'iPhone', who: 'me', whoAsked: true,
+  const st = blankState();
+  st.settings.nightOpensRecorder = false;                 // 夜里跑测试也停在列表（不进录音页）
+  const storage = fakeStorage([['babble.state', JSON.stringify(st)], ['babble.local', JSON.stringify({ device: 'iPhone', who: 'me', whoAsked: true,
     sync: { repo: 'someone/test-data', token: 'synthetic', dirty: true, tokenExp: SOON } })]]);
   const loc = { hash: '#/', protocol: 'http:' };
   // 已经装好、受控制（controller），平常打开：没有等着的新版本

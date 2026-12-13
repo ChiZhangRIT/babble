@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang, t } from '../src/i18n.js';
+import { blankState } from '../src/core/store.js';
 import { Element, find, fakeStorage, installDom } from './helpers/dom.mjs';
 
 const cls = (el, c) => (el.className || el.attrs.class || '').split(' ').includes(c);
@@ -19,7 +20,9 @@ Element.prototype.querySelector = function (sel) {
 };
 
 test('冷启动：#/e/<id>/clip/<sha> → 剪辑页（双栏时在右栏，左栏照旧是列表）；没有 sha → 详情页', async () => {
-  const storage = fakeStorage([['babble.local', JSON.stringify({ device: 'Mac', who: 'me', whoAsked: true })]]);
+  const st = blankState();
+  st.settings.nightOpensRecorder = false;                 // 夜里跑测试也停在列表（不进录音页）
+  const storage = fakeStorage([['babble.state', JSON.stringify(st)], ['babble.local', JSON.stringify({ device: 'Mac', who: 'me', whoAsked: true })]]);
   const loc = { hash: '#/', protocol: 'http:' };
   const locks = { request(name, opts, cb) { return Promise.resolve().then(() => (cb || opts)({ name })); } };
   let wide = false;
